@@ -267,6 +267,40 @@ function personOptionRow(person) {
   return { html: `${person.prenom} ${person.nom}`, style: "background-color:#f1f5f9;color:#334155;" };
 }
 
+// Tri d'affichage des vues Modalité/Personnel (07/12/2026, demande de Samir : "un bouton pour
+// classer par ordre alphabétique, là c'est spé puis alpha, je veux passer de l'un à l'autre") :
+// "spe" (défaut, comportement historique : profil de spécialité(s) puis nom) ou "alpha" (nom de
+// famille puis prénom, sans regroupement par spécialité). Le GRADE reste toujours séparé (séniors
+// avant internes, comme les en-têtes du panneau de droite et les 2 lignes d'une case Modalité) et
+// Hors Sisu toujours en dernier -- seul le regroupement par spécialité saute. Ne s'applique QU'AUX
+// 3 listes de ces 2 vues : panneau Personnel (renderStaffList), pastilles d'une case Modalité
+// (renderModaliteRows), lignes de la vue Personnel (renderPersonnelRows) -- jamais Congés/Stats/
+// Trame Personnel/liste d'assignation, qui gardent compareStaffOrder(). Préférence d'affichage
+// mémorisée en localStorage (clé dédiée, hors `state` : ni synchronisée GitHub ni exportée).
+const STAFF_SORT_STORAGE_KEY = "planningStaffSortMode";
+let staffSortMode = "spe";
+try {
+  if (localStorage.getItem(STAFF_SORT_STORAGE_KEY) === "alpha") staffSortMode = "alpha";
+} catch (e) { /* localStorage indisponible : on garde le défaut */ }
+
+function setStaffSortMode(mode) {
+  staffSortMode = mode === "alpha" ? "alpha" : "spe";
+  try { localStorage.setItem(STAFF_SORT_STORAGE_KEY, staffSortMode); } catch (e) { /* ignoré */ }
+}
+
+// Comparateur À GRADE ÉGAL selon staffSortMode (remplace compareSpecialiteKeys dans les 3 listes).
+function compareStaffWithinGrade(personA, personB) {
+  return staffSortMode === "alpha" ? compareNomPrenom(personA, personB) : compareSpecialiteKeys(personA, personB);
+}
+
+// Équivalent de compareStaffOrder() qui respecte staffSortMode (vue Personnel du planning).
+function compareStaffDisplayOrder(personA, personB) {
+  if (!!personA.horsSisu !== !!personB.horsSisu) return personA.horsSisu ? 1 : -1;
+  if (personA.horsSisu) return compareNomPrenom(personA, personB);
+  if (personA.grade !== personB.grade) return personA.grade === "senior" ? -1 : 1;
+  return compareStaffWithinGrade(personA, personB);
+}
+
 // État (non persisté) des blocs repliés/dépliés dans le panneau Personnel.
 const staffPanelCollapsed = {
   seniors: false,

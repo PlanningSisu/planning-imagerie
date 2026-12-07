@@ -150,7 +150,7 @@ function renderPersonnelRows(tbody) {
   // nécessaire depuis que le panneau de droite (et sa liste, seule à consulter ces filtres
   // jusque-là dans cette vue) est masqué ici : sans ce filtre, les puces Sénior/Interne/spécialité
   // n'auraient plus aucun effet visible pendant qu'on est en vue Personnel.
-  const people = state.staff.filter(personMatchesFilters).sort(compareStaffOrder);
+  const people = state.staff.filter(personMatchesFilters).sort(compareStaffDisplayOrder); // tri Spé/A→Z (07/12/2026)
   const monday = getMonday(state.weekOffset);
   const weekDates = weekIsoDates(monday);
   // Verrouillage (29/07/2026) : une seule semaine affichée pour tout ce rendu, calculé une fois.
@@ -509,7 +509,10 @@ function renderStaffList() {
   // triées alphabétiquement, toujours en dernier (voir compareStaffOrder()/renderFoldableHeader ci-dessous).
   const horsSisuVisible = visible.filter((p) => p.horsSisu).sort(compareNomPrenom);
 
-  const seniors = normalVisible.filter((p) => p.grade === "senior").sort(compareSpecialiteKeys);
+  // Tri Spé/A→Z (07/12/2026, voir staffSortMode) : en A→Z, ni séparateurs de profil de spécialité
+  // ni sous-blocs Spécialisés/Socle -- une seule liste alphabétique par grade.
+  const alpha = staffSortMode === "alpha";
+  const seniors = normalVisible.filter((p) => p.grade === "senior").sort(compareStaffWithinGrade);
   const internesSpecialises = normalVisible
     .filter((p) => p.grade !== "senior" && (p.specialites || []).length > 0)
     .sort(compareSpecialiteKeys);
@@ -522,7 +525,7 @@ function renderStaffList() {
       let prevKey = null;
       seniors.forEach((person) => {
         const key = specialiteKey(person);
-        renderStaffPerson(ul, person, { divider: prevKey !== null && key !== prevKey });
+        renderStaffPerson(ul, person, { divider: !alpha && prevKey !== null && key !== prevKey });
         prevKey = key;
       });
     }
@@ -531,8 +534,13 @@ function renderStaffList() {
   if (internesTotal > 0) {
     renderFoldableHeader(ul, "internes", `Internes (${internesTotal})`);
     if (!staffPanelCollapsed.internes) {
-      renderFoldableBox(ul, "internesSpecialises", "Spécialisés", internesSpecialises, { showComboDividers: true });
-      renderFoldableBox(ul, "internesSocle", "Socle", internesSocle);
+      if (alpha) {
+        [...internesSpecialises, ...internesSocle].sort(compareNomPrenom)
+          .forEach((person) => renderStaffPerson(ul, person, {}));
+      } else {
+        renderFoldableBox(ul, "internesSpecialises", "Spécialisés", internesSpecialises, { showComboDividers: true });
+        renderFoldableBox(ul, "internesSocle", "Socle", internesSocle);
+      }
     }
   }
 

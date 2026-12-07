@@ -995,6 +995,24 @@ thead th {
   text-decoration: underline;
   color: #2563eb;
 }
+/* Bouton tri Spé / A→Z (07/12/2026), juste à côté de "Modalité ⇄" dans la case d'angle. */
+.staff-sort-toggle-btn {
+  font: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  margin-left: 6px;
+  padding: 1px 6px;
+  border: 1px solid #94a3b8;
+  border-radius: 999px;
+  background: #ffffff;
+  color: #334155;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.staff-sort-toggle-btn:hover {
+  border-color: #2563eb;
+  color: #2563eb;
+}
 
 .activity-cell {
   font-weight: 600;
