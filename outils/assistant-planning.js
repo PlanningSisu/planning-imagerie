@@ -348,17 +348,28 @@ function cmdCumul(ctx, debut, fin) {
 // dans l'ordre de `consignes-assistant.md` ("## Ordre de fermeture..."), jusqu'à ce que ça passe ; si
 // couvrable mais réserve de séniors sous le seuil -> 1re fermeture de la liste qui redonne de la marge,
 // À ENVISAGER. Une vacation hors de la liste n'est jamais suggérée.
+// Format de la liste (revu le même jour avec l'ordre de Samir : "ECN indifférent, Mammo après-midi,
+// Mammo matin, Scan A, et le reste on évite au max la fermeture") : une puce = un rang ; "A / B" =
+// indifférent (on prend celle qui aide le plus) ; "matin"/"après-midi" en fin de puce = ce créneau
+// seulement ; puces sous "### Dernier recours" = fermetures nécessaires seulement, jamais "à envisager".
 function readClosureConsignes(dataFile) {
   const file = path.join(path.dirname(dataFile), "consignes-assistant.md");
-  const res = { order: [], seuil: 2, file, found: false };
+  const res = { groups: [], seuil: 2, file, found: false };
   if (!fs.existsSync(file)) return res;
   const lines = fs.readFileSync(file, "utf8").split(/\r?\n/);
-  let inSection = false;
+  let inSection = false, lastResort = false;
   lines.forEach((l) => {
-    if (/^##\s/.test(l)) { inSection = /ordre de fermeture/i.test(l); if (inSection) res.found = true; return; }
+    if (/^##\s/.test(l)) { inSection = /ordre de fermeture/i.test(l); if (inSection) res.found = true; lastResort = false; return; }
     if (!inSection) return;
+    if (/^###\s/.test(l)) { lastResort = /dernier recours/i.test(l); return; }
     const item = l.match(/^\s*-\s+(.+?)\s*$/);
-    if (item && !/[*:]/.test(item[1])) res.order.push(item[1]);
+    if (item) {
+      let text = item[1];
+      let creneau = null;
+      const q = text.match(/\s+(matin|apr[eè]s[- ]midi)$/i);
+      if (q) { creneau = /^matin$/i.test(q[1]) ? "matin" : "apres-midi"; text = text.slice(0, q.index); }
+      res.groups.push({ names: text.split("/").map((x) => x.trim()).filter(Boolean), creneau, lastResort, label: item[1] });
+    }
     const seuil = l.match(/seuil r[ée]serve s[ée]niors\s*:\s*(\d+)/i);
     if (seuil) res.seuil = parseInt(seuil[1], 10);
   });
@@ -369,11 +380,16 @@ function cmdFermetures(ctx, arg, dataFile) {
   const cons = readClosureConsignes(dataFile);
   if (!cons.found) fail(`Section "## Ordre de fermeture..." introuvable dans ${cons.file}`);
   setDisplayedWeek(ctx, arg);
-  ctx.__order = cons.order;
+  ctx.__groups = cons.groups;
   ctx.__seuil = cons.seuil;
   const data = vm.runInContext(`(function () {
-    const unknown = __order.filter((n) => !state.activities.some((a) => a.nom.toLowerCase() === n.toLowerCase()));
-    const orderIds = __order.map((n) => (state.activities.find((a) => a.nom.toLowerCase() === n.toLowerCase()) || {}).id).filter(Boolean);
+    const findAct = (n) => state.activities.find((a) => a.nom.toLowerCase() === n.toLowerCase());
+    const unknown = [];
+    const groups = __groups.map((g) => {
+      g.names.forEach((n) => { if (!findAct(n)) unknown.push(n); });
+      return { ids: g.names.map(findAct).filter(Boolean).map((a) => a.id), creneau: g.creneau, lastResort: g.lastResort, label: g.label };
+    }).filter((g) => g.ids.length);
+    const lastResortIds = new Set(groups.filter((g) => g.lastResort).flatMap((g) => g.ids));
     const monday = getMonday(state.weekOffset);
     const dates = weekIsoDates(monday);
     const wk = weekKey(monday);
@@ -435,13 +451,21 @@ function cmdFermetures(ctx, arg, dataFile) {
       let cov = coverage(day, cr, avail, closed);
       const before = cov;
       const necessary = [];
-      // 1) Fermetures nécessaires : dans l'ordre, on garde une fermeture si elle réduit le manque.
-      for (const id of orderIds) {
+      const slotGroups = groups.filter((g) => !g.creneau || g.creneau === cr);
+      // 1) Fermetures nécessaires : rang par rang (dernier recours compris, en dernier) ; dans un rang
+      // "indifférent", on ferme celle qui réduit le plus le manque, et on recommence tant que ça aide.
+      for (const g of slotGroups) {
+        while (cov.missing.length) {
+          let best = null;
+          g.ids.forEach((id) => {
+            if (!cov.openIds.includes(id)) return;
+            const c2 = coverage(day, cr, avail, new Set([...closed, id]));
+            if (c2.missing.length < cov.missing.length && (!best || c2.missing.length < best.c.missing.length || (c2.missing.length === best.c.missing.length && c2.reserveS > best.c.reserveS))) best = { id, c: c2 };
+          });
+          if (!best) break;
+          closed.add(best.id); necessary.push(best.id); cov = best.c;
+        }
         if (!cov.missing.length) break;
-        if (!cov.openIds.includes(id)) continue;
-        const trial = new Set([...closed, id]);
-        const c2 = coverage(day, cr, avail, trial);
-        if (c2.missing.length < cov.missing.length) { closed.add(id); necessary.push(id); cov = c2; }
       }
       // Nettoyage : une fermeture devenue inutile après une suivante (ex. IRM 3 T fermée pour libérer
       // un sénior Gynéco, puis Mammo fermée quand même) est rouverte -- en partant de la fin de la liste
@@ -459,10 +483,14 @@ function cmdFermetures(ctx, arg, dataFile) {
       // 2) Fermeture à envisager : couvrable mais réserve sous le seuil.
       let optional = null;
       if (!cov.missing.length && cov.reserveS < __seuil) {
-        for (const id of orderIds) {
-          if (!cov.openIds.includes(id)) continue;
-          const c2 = coverage(day, cr, avail, new Set([...closed, id]));
-          if (c2.reserveS > cov.reserveS) { optional = { id, reserveApres: c2.reserveS }; break; }
+        // Jamais un "dernier recours" en simple suggestion ; dans un rang indifférent, la plus utile.
+        for (const g of slotGroups.filter((x) => !x.lastResort)) {
+          g.ids.forEach((id) => {
+            if (!cov.openIds.includes(id)) return;
+            const c2 = coverage(day, cr, avail, new Set([...closed, id]));
+            if (c2.reserveS > cov.reserveS && (!optional || c2.reserveS > optional.reserveApres)) optional = { id, reserveApres: c2.reserveS };
+          });
+          if (optional) break;
         }
       }
       const actName = (id) => state.activities.find((a) => a.id === id).nom;
@@ -470,24 +498,26 @@ function cmdFermetures(ctx, arg, dataFile) {
       out.push({
         day, cr: creneauLabel(cr), iso,
         manqueAvant: before.missing, reserveAvant: before.reserveS,
-        necessaires: necessary.map((id) => ({ nom: actName(id), postes: postedIn(id) })),
+        necessaires: necessary.map((id) => ({ nom: actName(id), postes: postedIn(id), dernierRecours: lastResortIds.has(id) })),
         manqueApres: cov.missing, reserveApres: cov.reserveS,
         envisager: optional ? { nom: actName(optional.id), postes: postedIn(optional.id), reserveApres: optional.reserveApres } : null,
       });
     }));
-    return { wk, lundi: dates[0], vendredi: dates[4], locked: isWeekLocked(wk), unknown, order: orderIds.map((id) => state.activities.find((a) => a.id === id).nom), slots: out };
+    return { wk, lundi: dates[0], vendredi: dates[4], locked: isWeekLocked(wk), unknown,
+      order: groups.filter((g) => !g.lastResort).map((g) => g.label), lastResort: groups.filter((g) => g.lastResort).map((g) => g.label), slots: out };
   })()`, ctx);
 
   const L = [];
   L.push(`# Fermetures suggérées — semaine du ${data.lundi} au ${data.vendredi}${data.locked ? " (VERROUILLÉE)" : ""}`);
-  L.push(`\nOrdre de fermeture (consignes) : ${data.order.join(" → ")} ; seuil réserve séniors : ${cons.seuil}`);
+  L.push(`\nOrdre de fermeture (consignes) : ${data.order.join(" → ")}` +
+    (data.lastResort.length ? ` ; dernier recours : ${data.lastResort.join(" → ")}` : "") + ` ; seuil réserve séniors : ${cons.seuil}`);
   if (data.unknown.length) L.push(`⚠️ Noms inconnus dans les consignes (ignorés) : ${data.unknown.join(", ")}`);
   const nec = data.slots.filter((s) => s.manqueAvant.length);
   const opt = data.slots.filter((s) => s.envisager); // y compris après des fermetures nécessaires
   L.push(`\n## ⛔ Fermetures nécessaires (minimum non couvrable avec les présents) — ${nec.length} demi-journée(s)`);
   if (!nec.length) L.push("- aucune");
   nec.forEach((s) => {
-    const ferm = s.necessaires.map((f) => `**${f.nom}**${f.postes.length ? ` (actuellement : ${f.postes.join(", ")})` : ""}`).join(", ");
+    const ferm = s.necessaires.map((f) => `**${f.nom}**${f.dernierRecours ? " (dernier recours)" : ""}${f.postes.length ? ` (actuellement : ${f.postes.join(", ")})` : ""}`).join(", ");
     L.push(`- ${s.day} ${s.iso} ${s.cr.toLowerCase()} : manque ${s.manqueAvant.join(", ")} → fermer ${ferm || "(rien dans la liste ne suffit)"}` +
       (s.manqueApres.length ? ` ; ⚠️ reste non couvert : ${s.manqueApres.join(", ")}` : ` ; ensuite réserve séniors ${s.reserveApres}`));
   });
@@ -496,6 +526,11 @@ function cmdFermetures(ctx, arg, dataFile) {
   opt.forEach((s) => {
     L.push(`- ${s.day} ${s.iso} ${s.cr.toLowerCase()} : réserve ${s.reserveApres} sénior(s)${s.necessaires.length ? " (après les fermetures nécessaires)" : ""} → fermer aussi **${s.envisager.nom}**${s.envisager.postes.length ? ` (actuellement : ${s.envisager.postes.join(", ")})` : ""} porterait la réserve à ${s.envisager.reserveApres}`);
   });
+  const faibles = data.slots.filter((s) => !s.manqueApres.length && s.reserveApres < cons.seuil && !s.envisager);
+  if (faibles.length) {
+    L.push(`\n## ℹ️ Réserve faible sans fermeture prioritaire utile (seul un dernier recours aiderait — à arbitrer)`);
+    faibles.forEach((s) => L.push(`- ${s.day} ${s.iso} ${s.cr.toLowerCase()} : réserve ${s.reserveApres} sénior(s)`));
+  }
   L.push(`\nRéserve de séniors par demi-journée (après fermetures nécessaires) : ` + data.slots.map((s) => `${s.day.slice(0, 3)} ${s.cr === "Matin" ? "M" : "AM"} ${s.reserveApres}`).join(", "));
   L.push(`\n(Calcul théorique : meilleure répartition possible des présents sur les minimums des règles, spécialités comprises — pas la répartition actuelle. Les jours fériés ne sont pas connus de l'appli.)`);
   console.log(L.join("\n"));
