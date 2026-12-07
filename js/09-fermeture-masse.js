@@ -509,10 +509,7 @@ function renderStaffList() {
   // triées alphabétiquement, toujours en dernier (voir compareStaffOrder()/renderFoldableHeader ci-dessous).
   const horsSisuVisible = visible.filter((p) => p.horsSisu).sort(compareNomPrenom);
 
-  // Tri Spé/A→Z (07/12/2026, voir staffSortMode) : en A→Z, ni séparateurs de profil de spécialité
-  // ni sous-blocs Spécialisés/Socle -- une seule liste alphabétique par grade.
-  const alpha = staffSortMode === "alpha";
-  const seniors = normalVisible.filter((p) => p.grade === "senior").sort(compareStaffWithinGrade);
+  const seniors = normalVisible.filter((p) => p.grade === "senior").sort(compareSpecialiteKeys);
   const internesSpecialises = normalVisible
     .filter((p) => p.grade !== "senior" && (p.specialites || []).length > 0)
     .sort(compareSpecialiteKeys);
@@ -525,7 +522,7 @@ function renderStaffList() {
       let prevKey = null;
       seniors.forEach((person) => {
         const key = specialiteKey(person);
-        renderStaffPerson(ul, person, { divider: !alpha && prevKey !== null && key !== prevKey });
+        renderStaffPerson(ul, person, { divider: prevKey !== null && key !== prevKey });
         prevKey = key;
       });
     }
@@ -534,13 +531,8 @@ function renderStaffList() {
   if (internesTotal > 0) {
     renderFoldableHeader(ul, "internes", `Internes (${internesTotal})`);
     if (!staffPanelCollapsed.internes) {
-      if (alpha) {
-        [...internesSpecialises, ...internesSocle].sort(compareNomPrenom)
-          .forEach((person) => renderStaffPerson(ul, person, {}));
-      } else {
-        renderFoldableBox(ul, "internesSpecialises", "Spécialisés", internesSpecialises, { showComboDividers: true });
-        renderFoldableBox(ul, "internesSocle", "Socle", internesSocle);
-      }
+      renderFoldableBox(ul, "internesSpecialises", "Spécialisés", internesSpecialises, { showComboDividers: true });
+      renderFoldableBox(ul, "internesSocle", "Socle", internesSocle);
     }
   }
 

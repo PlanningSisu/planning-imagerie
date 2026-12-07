@@ -498,7 +498,10 @@ function renderTable() {
       render();
     });
     modaliteTh.appendChild(toggleBtn);
-    // Tri Spé / A→Z (07/12/2026) -- voir staffSortMode (js/02-bulk-import-parsing.js).
+  }
+  // Tri Spé / A→Z (07/12/2026) -- voir staffSortMode (js/02-bulk-import-parsing.js). Vue Personnel
+  // seulement ("pas besoin dans la vue modalité classique", Samir, même jour).
+  if (!editingVacationSpecs && currentView === "personnel") {
     const sortBtn = document.createElement("button");
     sortBtn.type = "button";
     sortBtn.className = "staff-sort-toggle-btn";
@@ -751,8 +754,8 @@ function buildModaliteCell(activity, day, creneau) {
       // RG-043 : une personne qui "compte comme sénior" sur cette case (ex. Docteur Junior sur Scan U
       // l'après-midi) est rangée avec les séniors -- sa pastille garde la forme d'un interne, la forme
       // code toujours le vrai grade.
-      const seniors = people.filter((p) => compositionGrade(p, activity.id, day, creneau.id) === "senior").sort(compareStaffWithinGrade);
-      const internes = people.filter((p) => compositionGrade(p, activity.id, day, creneau.id) !== "senior").sort(compareStaffWithinGrade);
+      const seniors = people.filter((p) => compositionGrade(p, activity.id, day, creneau.id) === "senior").sort(compareSpecialiteKeys);
+      const internes = people.filter((p) => compositionGrade(p, activity.id, day, creneau.id) !== "senior").sort(compareSpecialiteKeys);
 
       const addCellGroup = (group) => {
         if (group.length === 0) return;

@@ -271,11 +271,11 @@ function personOptionRow(person) {
 // classer par ordre alphabétique, là c'est spé puis alpha, je veux passer de l'un à l'autre") :
 // "spe" (défaut, comportement historique : profil de spécialité(s) puis nom) ou "alpha" (nom de
 // famille puis prénom, sans regroupement par spécialité). Le GRADE reste toujours séparé (séniors
-// avant internes, comme les en-têtes du panneau de droite et les 2 lignes d'une case Modalité) et
-// Hors Sisu toujours en dernier -- seul le regroupement par spécialité saute. Ne s'applique QU'AUX
-// 3 listes de ces 2 vues : panneau Personnel (renderStaffList), pastilles d'une case Modalité
-// (renderModaliteRows), lignes de la vue Personnel (renderPersonnelRows) -- jamais Congés/Stats/
-// Trame Personnel/liste d'assignation, qui gardent compareStaffOrder(). Préférence d'affichage
+// avant internes) et Hors Sisu toujours en dernier -- seul le regroupement par spécialité saute.
+// Ne s'applique QU'AUX lignes de la vue Personnel du planning (renderPersonnelRows) -- d'abord
+// étendu aussi à la vue Modalité (panneau de droite + pastilles des cases), retiré le même jour
+// ("pas besoin dans la vue modalité classique"). Congés/Stats/Trame Personnel/liste d'assignation
+// gardent compareStaffOrder(). Préférence d'affichage
 // mémorisée en localStorage (clé dédiée, hors `state` : ni synchronisée GitHub ni exportée).
 const STAFF_SORT_STORAGE_KEY = "planningStaffSortMode";
 let staffSortMode = "spe";
