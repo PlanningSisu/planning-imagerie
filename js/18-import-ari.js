@@ -344,16 +344,28 @@ document.getElementById("ariFileInput").addEventListener("change", (e) => {
   reader.readAsArrayBuffer(file);
 });
 
-// ---------- Import gardes (24/10/2026) ----------
-// Demande de Samir : un bouton "Importer gardes" qui lit un export de planning de gardes (.xlsx --
-// feuille "Gardes", colonnes Date / demie garde / Garde) et AJOUTE les nouvelles gardes. Deux règles
-// explicites : (1) on n'ajoute que des gardes nouvelles, on ne touche JAMAIS à une garde existante
-// (aucun retrait, aucune modification, même si elle a disparu du fichier) ; (2) une personne inconnue
-// est ignorée (listée pour info, jamais créée). La colonne "demie garde" est volontairement ignorée
-// (tranché avec Samir : notre modèle n'a pas de notion de demi-garde, une garde = journée entière +
-// repos de garde le lendemain, RG-013). Reconnaissance des noms : matchAriNameToStaff() (même
-// triptyque exact/proche/inconnu que l'import ARI), plus un cas "initiales" -- l'export abrège parfois
-// un prénom composé ("Pl Mercier" pour Pierre-Loup Mercier).
+// ---------- Import gardes (24/10/2026, étendu 07/12/2026) ----------
+// Demande de Samir : un bouton "Importer gardes" qui lit un export de planning de gardes et AJOUTE
+// les nouvelles gardes. Deux règles explicites, valables pour les deux formats reconnus ci-dessous :
+// (1) on n'ajoute que des gardes nouvelles, on ne touche JAMAIS à une garde existante (aucun retrait,
+// aucune modification, même si elle a disparu du fichier) ; (2) une personne inconnue est ignorée
+// (listée pour info, jamais créée). Reconnaissance des noms : matchAriNameToStaff() (même triptyque
+// exact/proche/inconnu que l'import ARI), plus un cas "initiales" -- l'export abrège parfois un
+// prénom composé ("Pl Mercier" pour Pierre-Loup Mercier).
+//
+// Deux formats de fichier reconnus par parseGardeWorkbook() :
+// 1. Ancien format : une feuille "Gardes" dédiée, colonnes Date / demie garde / Garde -- la colonne
+//    "demie garde" est ignorée (notre modèle n'a pas de notion de demi-garde, une garde = journée
+//    entière + repos de garde le lendemain, RG-013).
+// 2. Nouveau format (07/12/2026, export complet type "Vacations"/"Absences") : pas de feuille Garde
+//    dédiée -- les gardes vivent dans la feuille "Vacations", sous des libellés de vacation variés
+//    ("Garde SENIOR 18h-8h", "Garde Interne...", "Garde int 2...", "remplaçant garde interne"...).
+//    Demande explicite de Samir : "Tout ce qui est demi tu ne prends pas en compte. Il faut toutes
+//    les variantes de gardes sénior, ainsi que garde interne, et garde int 2." Plutôt qu'une liste de
+//    libellés figée en dur (fragile face à une variante future, ex. l'remplaçant"), chaque libellé
+//    contenant "garde" détecté dans le fichier est proposé à Samir dans l'aperçu via une case à cocher
+//    dédiée (cochée par défaut, sauf un libellé "demi"/"1/2" décoché par défaut) -- voir
+//    parseGardeVacationsSheet()/renderGardeLabelsPicker() plus bas. Voir RG-044 dans regles-gestion.md.
 
 // "Pl Mercier" -> Pierre-Loup Mercier : un mot de 2-3 lettres égal aux initiales du prénom composé,
 // le reste des mots identique au nom. Uniquement si UNE SEULE personne correspond (sinon ambigu -> inconnu).
@@ -393,19 +405,67 @@ function gardeCellToIso(value) {
   return m ? `${m[1]}-${m[2]}-${m[3]}` : null;
 }
 
+// "Demi-garde"/"1/2 Garde 18h-20h" -- jamais une garde complète (tranché avec Samir, voir plus haut).
+// normalizeAriToken() retire les chiffres (donc "1/2" disparaîtrait) -- on reste sur normalizeToken()
+// seul ici (accents/casse neutralisés, chiffres/ponctuation conservés) pour détecter "1/2" de façon fiable.
+function isDemiGardeLabel(label) {
+  const t = normalizeToken(label || "");
+  return t.includes("demi") || /1\s*\/\s*2/.test(t);
+}
+
+// Nouveau format (07/12/2026) : pas de feuille "Garde" dédiée -- une feuille "Vacations" (nom
+// variable, détectée par ses colonnes) liste TOUTES les vacations de la période, gardes comprises,
+// une ligne par (personne, vacation, date). Repère ses 3 colonnes utiles par mot-clé (même principe
+// que findAriColumn()) plutôt que par nom de feuille exact, pour rester robuste à un futur export.
+// Renvoie null si ce n'est manifestement pas ce format (laisse parseGardeWorkbook() retenter l'ancien).
+function parseGardeVacationsSheet(workbook) {
+  for (const sheetName of workbook.SheetNames) {
+    const sheet = workbook.Sheets[sheetName];
+    const rows = XLSX.utils.sheet_to_json(sheet, { header: 1, raw: true, defval: "" });
+    if (rows.length < 2) continue;
+    const header = rows[0].map((h) => normalizeAriToken(String(h || "")));
+    const dateCol = header.findIndex((h) => h === "date" || h.includes("date"));
+    const nameCol = header.findIndex((h) => h.includes("prenom") && h.includes("nom"));
+    const vacCol = header.findIndex((h) => h.includes("nom") && h.includes("vacation"));
+    if (dateCol === -1 || nameCol === -1 || vacCol === -1) continue;
+
+    // libellé brut (tel qu'affiché à Samir) -> tableau de { date, name }.
+    const byLabel = new Map();
+    for (let i = 1; i < rows.length; i++) {
+      const rawLabel = String(rows[i][vacCol] || "").trim();
+      if (!rawLabel || !normalizeAriToken(rawLabel).includes("garde")) continue;
+      const name = String(rows[i][nameCol] || "").trim();
+      const iso = gardeCellToIso(rows[i][dateCol]);
+      if (!name || !iso) continue;
+      if (!byLabel.has(rawLabel)) byLabel.set(rawLabel, []);
+      byLabel.get(rawLabel).push({ date: iso, name });
+    }
+    if (byLabel.size === 0) continue;
+    const labels = [...byLabel.entries()]
+      .map(([label, rows]) => ({ label, rows, checked: !isDemiGardeLabel(label) }))
+      .sort((a, b) => a.label.localeCompare(b.label));
+    return { labels, sheetName };
+  }
+  return null;
+}
+
 function parseGardeWorkbook(workbook) {
+  const fromVacations = parseGardeVacationsSheet(workbook);
+  if (fromVacations) return { rows: null, labels: fromVacations.labels, error: null };
+
+  // ---- Ancien format : feuille "Garde" dédiée, colonnes Date/Garde ----
   const sheetName = workbook.SheetNames.find((n) => /garde/i.test(n)) || workbook.SheetNames[0];
   const sheet = workbook.Sheets[sheetName];
-  if (!sheet) return { rows: [], error: "Aucune feuille lisible dans ce fichier." };
+  if (!sheet) return { rows: [], labels: null, error: "Aucune feuille lisible dans ce fichier." };
   const rows = XLSX.utils.sheet_to_json(sheet, { header: 1, raw: true, defval: "" });
-  if (rows.length < 2) return { rows: [], error: `La feuille "${sheetName}" est vide.` };
+  if (rows.length < 2) return { rows: [], labels: null, error: `La feuille "${sheetName}" est vide.` };
 
   const header = rows[0].map((h) => normalizeAriToken(String(h || "")));
   const dateCol = header.findIndex((h) => h.includes("date"));
   // "Garde" mais pas "demie garde" -- colonne de la garde complète uniquement.
   const gardeCol = header.findIndex((h) => h.includes("garde") && !/\bdemi/.test(h));
   if (dateCol === -1 || gardeCol === -1) {
-    return { rows: [], error: `Colonnes "Date" et "Garde" introuvables dans la feuille "${sheetName}".` };
+    return { rows: [], labels: null, error: `Colonnes "Date" et "Garde" introuvables dans la feuille "${sheetName}".` };
   }
 
   const out = [];
@@ -414,17 +474,20 @@ function parseGardeWorkbook(workbook) {
     const name = String(rows[i][gardeCol] || "").trim();
     if (iso && name) out.push({ date: iso, name });
   }
-  return { rows: out, error: null };
+  return { rows: out, labels: null, error: null };
 }
 
-function buildGardeImportPreview(parsed) {
+// `rows` = tableau plat de { date, name } -- pour l'ancien format, c'est parsed.rows directement ;
+// pour le nouveau format (feuille Vacations), c'est la concaténation des libellés actuellement
+// cochés dans le sélecteur de libellés (voir renderGardeLabelsPicker()), recalculée à chaque bascule.
+function buildGardeImportPreview(rows) {
   const exact = [];
   const fuzzy = [];
   const unrecognized = new Map(); // nom brut -> nombre de lignes
   const seen = new Set();
   let alreadyPresentCount = 0;
 
-  parsed.rows.forEach((row) => {
+  rows.forEach((row) => {
     const match = matchGardeNameToStaff(row.name);
     if (match.status === "none") {
       unrecognized.set(row.name, (unrecognized.get(row.name) || 0) + 1);
@@ -441,7 +504,7 @@ function buildGardeImportPreview(parsed) {
   const byDate = (a, b) => a.date.localeCompare(b.date);
   exact.sort(byDate);
   fuzzy.sort(byDate);
-  return { exact, fuzzy, unrecognized, alreadyPresentCount, total: parsed.rows.length };
+  return { exact, fuzzy, unrecognized, alreadyPresentCount, total: rows.length };
 }
 
 // Ajout pur (règle n°1) -- même chemin qu'une garde posée à la main (toggleGardeDay()) côté effets :
@@ -482,8 +545,11 @@ function closeGardeImportModal() {
   document.getElementById("gardeImportModal").classList.add("hidden");
 }
 
-function renderGardeImportPreview(preview) {
-  const body = document.getElementById("gardeImportModalBody");
+// `container` reçoit SEULEMENT l'aperçu ligne-par-ligne (exact/proche/inconnu) -- jamais toute la
+// modale, pour que le sélecteur de libellés (tier 1, nouveau format) reste affiché au-dessus quand
+// on coche/décoche un libellé et que ce tier 2 se recalcule.
+function renderGardeImportPreview(preview, container) {
+  const body = container;
   body.innerHTML = "";
 
   const summary = document.createElement("p");
@@ -564,6 +630,59 @@ function renderGardeImportPreview(preview) {
   if (allItems.length > 0) body.appendChild(confirmBtn);
 }
 
+// Tier 1 (nouveau format uniquement) : une case à cocher par libellé de vacation détecté comme garde
+// dans la feuille "Vacations" -- Samir décide lui-même, à l'écran, quelles variantes comptent comme
+// une garde complète (voir le commentaire en tête de section). Rejoue renderGardeImportPreview() sur
+// le tableau plat des lignes actuellement cochées à chaque bascule.
+function renderGardeLabelsPicker(container, labels, onChange) {
+  const title = document.createElement("p");
+  title.className = "bulk-hint";
+  title.textContent = "Libellés de vacation détectés comme garde dans le fichier -- décoche ce qui ne doit pas compter comme une garde complète (ex. les demi-gardes) :";
+  container.appendChild(title);
+
+  const list = document.createElement("div");
+  list.className = "bulk-preview-list";
+  labels.forEach((entry) => {
+    const row = document.createElement("label");
+    row.className = "bulk-preview-row";
+    const cb = document.createElement("input");
+    cb.type = "checkbox";
+    cb.checked = entry.checked;
+    cb.addEventListener("change", () => { entry.checked = cb.checked; onChange(); });
+    const info = document.createElement("span");
+    info.className = "bulk-preview-info";
+    info.textContent = `${entry.label} (${plural(entry.rows.length, "ligne")})`;
+    row.append(cb, info);
+    list.appendChild(row);
+  });
+  container.appendChild(list);
+}
+
+// Point d'entrée commun aux deux formats -- affiche le sélecteur de libellés (tier 1) seulement si
+// le nouveau format (feuille Vacations) a été reconnu, puis l'aperçu ligne-par-ligne habituel (tier 2,
+// renderGardeImportPreview()) sur les lignes correspondant aux libellés actuellement cochés.
+function renderGardeImportResult(parsed) {
+  const body = document.getElementById("gardeImportModalBody");
+  body.innerHTML = "";
+
+  const rowPreviewContainer = document.createElement("div");
+
+  if (parsed.labels) {
+    const pickerContainer = document.createElement("div");
+    body.appendChild(pickerContainer);
+    renderGardeLabelsPicker(pickerContainer, parsed.labels, () => {
+      const rows = parsed.labels.filter((entry) => entry.checked).flatMap((entry) => entry.rows);
+      renderGardeImportPreview(buildGardeImportPreview(rows), rowPreviewContainer);
+    });
+  }
+
+  body.appendChild(rowPreviewContainer);
+  const initialRows = parsed.labels
+    ? parsed.labels.filter((entry) => entry.checked).flatMap((entry) => entry.rows)
+    : parsed.rows;
+  renderGardeImportPreview(buildGardeImportPreview(initialRows), rowPreviewContainer);
+}
+
 document.getElementById("btnImportGardes").addEventListener("click", openGardeImportModal);
 document.getElementById("gardeImportModalClose").addEventListener("click", closeGardeImportModal);
 document.getElementById("gardeImportModal").addEventListener("click", (e) => {
@@ -581,7 +700,7 @@ document.getElementById("gardeFileInput").addEventListener("change", (e) => {
       const workbook = XLSX.read(new Uint8Array(reader.result), { type: "array" });
       const parsed = parseGardeWorkbook(workbook);
       if (parsed.error) { body.innerHTML = `<p class="bulk-hint">${parsed.error}</p>`; return; }
-      renderGardeImportPreview(buildGardeImportPreview(parsed));
+      renderGardeImportResult(parsed);
     } catch (err) {
       body.innerHTML = `<p class="bulk-hint">Fichier illisible : ${err.message}</p>`;
     }

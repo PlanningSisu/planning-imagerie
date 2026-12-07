@@ -82,6 +82,7 @@ const RG_REFERENCE = [
   { code: "RG-041", label: "Remplacement d'une personne (nouvelle personne, reprend juste la trame, à partir d'une date)" },
   { code: "RG-042", label: "Docteur Junior : interne mono-spé, compte comme sénior en Scan U l'après-midi" },
   { code: "RG-043", label: "Règle globale \"Compter comme sénior\" (statut/personne + spécialité, par modalité/jour/créneau)" },
+  { code: "RG-044", label: "Import gardes : second format reconnu (feuille \"Vacations\", libellés cochables)" },
 ];
 
 // Repliée par défaut (34 entrées -- trop long pour rester ouvert en permanence) -- transitoire,
