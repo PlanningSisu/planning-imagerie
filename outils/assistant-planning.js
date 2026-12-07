@@ -337,17 +337,22 @@ function cmdCumul(ctx, debut, fin) {
 }
 
 // ---------- Point d'entrée ----------
-const [, , dataFile, cmd, ...args] = process.argv;
-if (!dataFile || !cmd) {
-  fail("Usage : node outils/assistant-planning.js <fichier.json> <semaine|personnes|regles|cumul> [arguments]");
-}
-const ctx = loadApp(path.resolve(dataFile));
-try {
-  if (cmd === "semaine") cmdSemaine(ctx, args[0]);
-  else if (cmd === "personnes") cmdPersonnes(ctx);
-  else if (cmd === "regles") cmdRegles(ctx);
-  else if (cmd === "cumul") cmdCumul(ctx, args[0], args[1]);
-  else fail(`Commande inconnue : ${cmd}`);
-} catch (e) {
-  fail(`Erreur : ${e.stack || e.message}`);
+// Utilisable aussi comme module (analyses ponctuelles) : require("./assistant-planning.js").loadApp(...)
+module.exports = { loadApp, setDisplayedWeek };
+
+if (require.main === module) {
+  const [, , dataFile, cmd, ...args] = process.argv;
+  if (!dataFile || !cmd) {
+    fail("Usage : node outils/assistant-planning.js <fichier.json> <semaine|personnes|regles|cumul> [arguments]");
+  }
+  const ctx = loadApp(path.resolve(dataFile));
+  try {
+    if (cmd === "semaine") cmdSemaine(ctx, args[0]);
+    else if (cmd === "personnes") cmdPersonnes(ctx);
+    else if (cmd === "regles") cmdRegles(ctx);
+    else if (cmd === "cumul") cmdCumul(ctx, args[0], args[1]);
+    else fail(`Commande inconnue : ${cmd}`);
+  } catch (e) {
+    fail(`Erreur : ${e.stack || e.message}`);
+  }
 }
