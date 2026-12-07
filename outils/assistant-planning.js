@@ -19,6 +19,8 @@
 //   regles                           configuration du moteur de règles (JSON brut, écran "Règles")
 //   cumul <AAAA-MM-JJ> <AAAA-MM-JJ>  nombre de vacations par personne et par modalité sur une période
 //                                    (équité de répartition), + congés/gardes de la période
+//   fermetures [AAAA-MM-JJ | +N | -N] vacations à fermer en cas de sous-effectif, selon l'ordre de
+//                                    consignes-assistant.md (à côté du fichier .json)
 
 "use strict";
 const fs = require("fs");
@@ -336,6 +338,169 @@ function cmdCumul(ctx, debut, fin) {
   });
 }
 
+// ---------- Commande : fermetures (suggestion en cas de sous-effectif) ----------
+// 07/12/2026, demande de Samir : "en cas de vacances on peut fermer certaines vacations, ça sera
+// bien qu'on fasse des règles qui le suggèrent". Pour chaque demi-journée de la semaine : calcule la
+// MEILLEURE affectation théorique des présents (couplage biparti, indépendant de qui est posté où
+// aujourd'hui) sur les minimums des règles de composition -- un sénior doit avoir la spécialité de la
+// vacation (ou compétence/passe-droit, comme le générateur), un sénior non utilisé peut remplacer un
+// interne si la règle l'autorise (RG-008). Si le minimum n'est pas couvrable -> fermetures NÉCESSAIRES,
+// dans l'ordre de `consignes-assistant.md` ("## Ordre de fermeture..."), jusqu'à ce que ça passe ; si
+// couvrable mais réserve de séniors sous le seuil -> 1re fermeture de la liste qui redonne de la marge,
+// À ENVISAGER. Une vacation hors de la liste n'est jamais suggérée.
+function readClosureConsignes(dataFile) {
+  const file = path.join(path.dirname(dataFile), "consignes-assistant.md");
+  const res = { order: [], seuil: 2, file, found: false };
+  if (!fs.existsSync(file)) return res;
+  const lines = fs.readFileSync(file, "utf8").split(/\r?\n/);
+  let inSection = false;
+  lines.forEach((l) => {
+    if (/^##\s/.test(l)) { inSection = /ordre de fermeture/i.test(l); if (inSection) res.found = true; return; }
+    if (!inSection) return;
+    const item = l.match(/^\s*-\s+(.+?)\s*$/);
+    if (item && !/[*:]/.test(item[1])) res.order.push(item[1]);
+    const seuil = l.match(/seuil r[ée]serve s[ée]niors\s*:\s*(\d+)/i);
+    if (seuil) res.seuil = parseInt(seuil[1], 10);
+  });
+  return res;
+}
+
+function cmdFermetures(ctx, arg, dataFile) {
+  const cons = readClosureConsignes(dataFile);
+  if (!cons.found) fail(`Section "## Ordre de fermeture..." introuvable dans ${cons.file}`);
+  setDisplayedWeek(ctx, arg);
+  ctx.__order = cons.order;
+  ctx.__seuil = cons.seuil;
+  const data = vm.runInContext(`(function () {
+    const unknown = __order.filter((n) => !state.activities.some((a) => a.nom.toLowerCase() === n.toLowerCase()));
+    const orderIds = __order.map((n) => (state.activities.find((a) => a.nom.toLowerCase() === n.toLowerCase()) || {}).id).filter(Boolean);
+    const monday = getMonday(state.weekOffset);
+    const dates = weekIsoDates(monday);
+    const wk = weekKey(monday);
+    const people = state.staff.filter((p) => !p.horsSisu && !isDepartedForDisplayedWeek(p));
+    const name = (p) => p.prenom + " " + p.nom;
+
+    function maxMatch(slots, persons) {
+      const owner = new Array(slots.length).fill(null);
+      const okIds = slots.map((s) => new Set(persons.filter((p) => s.ok(p)).map((p) => p.id)));
+      function tryP(pid, seen) {
+        for (let i = 0; i < slots.length; i++) {
+          if (seen.has(i) || !okIds[i].has(pid)) continue;
+          seen.add(i);
+          if (owner[i] === null || tryP(owner[i], seen)) { owner[i] = pid; return true; }
+        }
+        return false;
+      }
+      persons.forEach((p) => tryP(p.id, new Set()));
+      return owner;
+    }
+
+    // Couverture d'une demi-journée, avec un ensemble d'activités supposées fermées en plus.
+    function coverage(day, cr, avail, extraClosed) {
+      const creneau = CRENEAUX.find((x) => x.id === cr);
+      const sSlots = [], iSlots = [], openIds = [];
+      state.activities.forEach((a) => {
+        if (!isCreneauApplicable(a.id, cr) || extraClosed.has(a.id)) return;
+        if (state.fermetures[cellKey(a.id, day, cr)] || isVacationCellOs(a, day, creneau)) return;
+        const rule = resolveCompositionRule(a.id, day, cr);
+        if (!rule) return;
+        openIds.push(a.id);
+        const spec = effectiveVacationSpecialite(a.id, day, cr);
+        for (let k = 0; k < (rule.seniorMin || 0); k++) sSlots.push({ act: a.nom, ok: (p) => compositionGrade(p, a.id, day, cr) === "senior" && generationCandidateMatchesSpecialite(p, a.id, day, cr, spec) });
+        for (let k = 0; k < (rule.interneMin || 0); k++) iSlots.push({ act: a.nom, ok: (p) => {
+          if (compositionGrade(p, a.id, day, cr) === "senior" && rule.allowSubstitution === false) return false;
+          if (rule.requireSpecialite && spec.length && !generationCandidateMatchesSpecialite(p, a.id, day, cr, spec)) return false;
+          return true;
+        }});
+      });
+      const sOwner = maxMatch(sSlots, avail);
+      const usedS = new Set(sOwner.filter(Boolean));
+      const rest = avail.filter((p) => !usedS.has(p.id)).sort((a, b) => (a.grade === "senior") - (b.grade === "senior"));
+      const iOwner = maxMatch(iSlots, rest);
+      const used = new Set([...usedS, ...iOwner.filter(Boolean)]);
+      return {
+        openIds,
+        missing: sSlots.filter((_, i) => !sOwner[i]).map((s) => s.act + " (sénior)").concat(iSlots.filter((_, i) => !iOwner[i]).map((s) => s.act + " (interne)")),
+        reserveS: avail.filter((p) => p.grade === "senior" && !used.has(p.id)).length,
+      };
+    }
+
+    const out = [];
+    DAYS.forEach((day, di) => ["matin", "apres-midi"].forEach((cr) => {
+      const iso = dates[di];
+      const avail = people.filter((p) => !isPersonAbsentOnIsoSlot(p.id, iso, cr) && !isPersonTPOnSlot(p.id, day, cr)
+        && !effectiveAssignedIds(cellKey("off", day, cr)).includes(p.id)
+        && !effectiveAssignedIds(cellKey("hors-sisu", day, cr)).includes(p.id));
+      const closed = new Set();
+      let cov = coverage(day, cr, avail, closed);
+      const before = cov;
+      const necessary = [];
+      // 1) Fermetures nécessaires : dans l'ordre, on garde une fermeture si elle réduit le manque.
+      for (const id of orderIds) {
+        if (!cov.missing.length) break;
+        if (!cov.openIds.includes(id)) continue;
+        const trial = new Set([...closed, id]);
+        const c2 = coverage(day, cr, avail, trial);
+        if (c2.missing.length < cov.missing.length) { closed.add(id); necessary.push(id); cov = c2; }
+      }
+      // Nettoyage : une fermeture devenue inutile après une suivante (ex. IRM 3 T fermée pour libérer
+      // un sénior Gynéco, puis Mammo fermée quand même) est rouverte -- en partant de la fin de la liste
+      // d'ordre (on garde de préférence les fermetures prioritaires).
+      for (const id of [...necessary].reverse()) {
+        if (necessary.length < 2) break;
+        const without = new Set([...closed].filter((x) => x !== id));
+        const c2 = coverage(day, cr, avail, without);
+        if (c2.missing.length <= cov.missing.length) {
+          closed.delete(id);
+          necessary.splice(necessary.indexOf(id), 1);
+          cov = c2;
+        }
+      }
+      // 2) Fermeture à envisager : couvrable mais réserve sous le seuil.
+      let optional = null;
+      if (!cov.missing.length && cov.reserveS < __seuil) {
+        for (const id of orderIds) {
+          if (!cov.openIds.includes(id)) continue;
+          const c2 = coverage(day, cr, avail, new Set([...closed, id]));
+          if (c2.reserveS > cov.reserveS) { optional = { id, reserveApres: c2.reserveS }; break; }
+        }
+      }
+      const actName = (id) => state.activities.find((a) => a.id === id).nom;
+      const postedIn = (id) => effectiveAssignedIds(cellKey(id, day, cr)).map((pid) => { const p = staffById(pid); return p ? name(p) : pid; });
+      out.push({
+        day, cr: creneauLabel(cr), iso,
+        manqueAvant: before.missing, reserveAvant: before.reserveS,
+        necessaires: necessary.map((id) => ({ nom: actName(id), postes: postedIn(id) })),
+        manqueApres: cov.missing, reserveApres: cov.reserveS,
+        envisager: optional ? { nom: actName(optional.id), postes: postedIn(optional.id), reserveApres: optional.reserveApres } : null,
+      });
+    }));
+    return { wk, lundi: dates[0], vendredi: dates[4], locked: isWeekLocked(wk), unknown, order: orderIds.map((id) => state.activities.find((a) => a.id === id).nom), slots: out };
+  })()`, ctx);
+
+  const L = [];
+  L.push(`# Fermetures suggérées — semaine du ${data.lundi} au ${data.vendredi}${data.locked ? " (VERROUILLÉE)" : ""}`);
+  L.push(`\nOrdre de fermeture (consignes) : ${data.order.join(" → ")} ; seuil réserve séniors : ${cons.seuil}`);
+  if (data.unknown.length) L.push(`⚠️ Noms inconnus dans les consignes (ignorés) : ${data.unknown.join(", ")}`);
+  const nec = data.slots.filter((s) => s.manqueAvant.length);
+  const opt = data.slots.filter((s) => s.envisager); // y compris après des fermetures nécessaires
+  L.push(`\n## ⛔ Fermetures nécessaires (minimum non couvrable avec les présents) — ${nec.length} demi-journée(s)`);
+  if (!nec.length) L.push("- aucune");
+  nec.forEach((s) => {
+    const ferm = s.necessaires.map((f) => `**${f.nom}**${f.postes.length ? ` (actuellement : ${f.postes.join(", ")})` : ""}`).join(", ");
+    L.push(`- ${s.day} ${s.iso} ${s.cr.toLowerCase()} : manque ${s.manqueAvant.join(", ")} → fermer ${ferm || "(rien dans la liste ne suffit)"}` +
+      (s.manqueApres.length ? ` ; ⚠️ reste non couvert : ${s.manqueApres.join(", ")}` : ` ; ensuite réserve séniors ${s.reserveApres}`));
+  });
+  L.push(`\n## ⚠️ Fermetures à envisager (couvrable, mais réserve de séniors < ${cons.seuil})`);
+  if (!opt.length) L.push("- aucune");
+  opt.forEach((s) => {
+    L.push(`- ${s.day} ${s.iso} ${s.cr.toLowerCase()} : réserve ${s.reserveApres} sénior(s)${s.necessaires.length ? " (après les fermetures nécessaires)" : ""} → fermer aussi **${s.envisager.nom}**${s.envisager.postes.length ? ` (actuellement : ${s.envisager.postes.join(", ")})` : ""} porterait la réserve à ${s.envisager.reserveApres}`);
+  });
+  L.push(`\nRéserve de séniors par demi-journée (après fermetures nécessaires) : ` + data.slots.map((s) => `${s.day.slice(0, 3)} ${s.cr === "Matin" ? "M" : "AM"} ${s.reserveApres}`).join(", "));
+  L.push(`\n(Calcul théorique : meilleure répartition possible des présents sur les minimums des règles, spécialités comprises — pas la répartition actuelle. Les jours fériés ne sont pas connus de l'appli.)`);
+  console.log(L.join("\n"));
+}
+
 // ---------- Point d'entrée ----------
 // Utilisable aussi comme module (analyses ponctuelles) : require("./assistant-planning.js").loadApp(...)
 module.exports = { loadApp, setDisplayedWeek };
@@ -343,7 +508,7 @@ module.exports = { loadApp, setDisplayedWeek };
 if (require.main === module) {
   const [, , dataFile, cmd, ...args] = process.argv;
   if (!dataFile || !cmd) {
-    fail("Usage : node outils/assistant-planning.js <fichier.json> <semaine|personnes|regles|cumul> [arguments]");
+    fail("Usage : node outils/assistant-planning.js <fichier.json> <semaine|personnes|regles|cumul|fermetures> [arguments]");
   }
   const ctx = loadApp(path.resolve(dataFile));
   try {
@@ -351,6 +516,7 @@ if (require.main === module) {
     else if (cmd === "personnes") cmdPersonnes(ctx);
     else if (cmd === "regles") cmdRegles(ctx);
     else if (cmd === "cumul") cmdCumul(ctx, args[0], args[1]);
+    else if (cmd === "fermetures") cmdFermetures(ctx, args[0], path.resolve(dataFile));
     else fail(`Commande inconnue : ${cmd}`);
   } catch (e) {
     fail(`Erreur : ${e.stack || e.message}`);
