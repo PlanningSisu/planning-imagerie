@@ -634,10 +634,15 @@ function renderGardeImportPreview(preview, container) {
 // dans la feuille "Vacations" -- Samir décide lui-même, à l'écran, quelles variantes comptent comme
 // une garde complète (voir le commentaire en tête de section). Rejoue renderGardeImportPreview() sur
 // le tableau plat des lignes actuellement cochées à chaque bascule.
+// Mémorisation (07/12/2026, demande de Samir : "si je coche une case, la prochaine fois... il me la
+// met coché ?") : chaque bascule de case écrit `state.gardeImportLabelChoices[label]`, rejoué au
+// prochain import via appliquerGardeLabelChoicesMemorisees() -- clé = libellé brut EXACT (deux
+// variantes de casse comme "Garde SENIOR 18h-8h"/"GARDES SENIOR 8h-8h" restent mémorisées séparément,
+// puisque ce sont deux libellés distincts dans le fichier).
 function renderGardeLabelsPicker(container, labels, onChange) {
   const title = document.createElement("p");
   title.className = "bulk-hint";
-  title.textContent = "Libellés de vacation détectés comme garde dans le fichier -- décoche ce qui ne doit pas compter comme une garde complète (ex. les demi-gardes) :";
+  title.textContent = "Libellés de vacation détectés comme garde dans le fichier -- décoche ce qui ne doit pas compter comme une garde complète (ex. les demi-gardes). Ton choix est mémorisé pour le prochain import.";
   container.appendChild(title);
 
   const list = document.createElement("div");
@@ -648,7 +653,12 @@ function renderGardeLabelsPicker(container, labels, onChange) {
     const cb = document.createElement("input");
     cb.type = "checkbox";
     cb.checked = entry.checked;
-    cb.addEventListener("change", () => { entry.checked = cb.checked; onChange(); });
+    cb.addEventListener("change", () => {
+      entry.checked = cb.checked;
+      state.gardeImportLabelChoices[entry.label] = cb.checked;
+      saveState();
+      onChange();
+    });
     const info = document.createElement("span");
     info.className = "bulk-preview-info";
     info.textContent = `${entry.label} (${plural(entry.rows.length, "ligne")})`;
@@ -656,6 +666,16 @@ function renderGardeLabelsPicker(container, labels, onChange) {
     list.appendChild(row);
   });
   container.appendChild(list);
+}
+
+// Applique les choix déjà mémorisés (voir ci-dessus) sur les libellés fraîchement détectés -- un
+// libellé jamais vu avant garde son défaut (coché, sauf demi/1-2, voir parseGardeVacationsSheet()).
+function applyGardeLabelChoicesMemorisees(labels) {
+  labels.forEach((entry) => {
+    if (Object.prototype.hasOwnProperty.call(state.gardeImportLabelChoices, entry.label)) {
+      entry.checked = state.gardeImportLabelChoices[entry.label];
+    }
+  });
 }
 
 // Point d'entrée commun aux deux formats -- affiche le sélecteur de libellés (tier 1) seulement si
@@ -668,6 +688,7 @@ function renderGardeImportResult(parsed) {
   const rowPreviewContainer = document.createElement("div");
 
   if (parsed.labels) {
+    applyGardeLabelChoicesMemorisees(parsed.labels);
     const pickerContainer = document.createElement("div");
     body.appendChild(pickerContainer);
     renderGardeLabelsPicker(pickerContainer, parsed.labels, () => {

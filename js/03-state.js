@@ -346,7 +346,7 @@ function migrateState(rawData) {
 // pour ne jamais en oublier un dans l'un des trois chemins). Délibérément SANS `activities` (piloté
 // par le code, jamais par des données utilisateur -- voir CLAUDE.md §4) ni `schemaVersion` (ajouté à
 // part par buildPersistedState()).
-const PERSISTED_KEYS = ["staff", "assignments", "vacationSpecialites", "vacationSpecialitesWeekly", "fermetures", "conges", "gardes", "trame", "tempsPartiel", "weekOffset", "statsColumnOrder", "statsColumnVisibility", "statsCounterMode", "customColors", "weekLocks", "weekNotes", "rules", "rulesGroupOrder", "globalRules", "gardeRule", "fixedRuleToggles", "weekDayFlags", "statsResets", "trameHistory", "trameSourced"];
+const PERSISTED_KEYS = ["staff", "assignments", "vacationSpecialites", "vacationSpecialitesWeekly", "fermetures", "conges", "gardes", "trame", "tempsPartiel", "weekOffset", "statsColumnOrder", "statsColumnVisibility", "statsCounterMode", "customColors", "weekLocks", "weekNotes", "rules", "rulesGroupOrder", "globalRules", "gardeRule", "fixedRuleToggles", "weekDayFlags", "statsResets", "trameHistory", "trameSourced", "gardeImportLabelChoices"];
 
 // Personnalisation (25/07/2026, ⚙ → "Personnalisation") : quelques couleurs éditables depuis
 // l'appli sans toucher au code -- une entrée par variable CSS `--custom-xxx` (voir :root dans
@@ -556,6 +556,10 @@ let state = {
   trameSourced: {}, // cellKey -> ids venus de la trame (vs ajoutés à la main), 24/10/2026, voir markTrameSourced() dans js/05-week.js
   trameHistory: {}, // historique daté des trames (24/10/2026), voir ensureTrameHistoryInitialized() dans js/05-week.js
   weekDayFlags: {}, // key: weekKey (Lundi ISO) -> tableau de DAYS (ex. ["Jeudi", "Vendredi"])
+  // Mémorise le choix Samir (coché/décoché) par libellé exact de vacation-garde détecté dans
+  // "Importer gardes" (RG-044, 07/12/2026) -- rejoué au prochain import plutôt que de retomber
+  // chaque fois sur le défaut "coché sauf demi/1-2". Voir renderGardeImportResult() dans js/18-import-ari.js.
+  gardeImportLabelChoices: {}, // key: libellé brut exact (ex. "Garde SENIOR 18h-8h") -> true|false
 };
 
 function loadState() {
