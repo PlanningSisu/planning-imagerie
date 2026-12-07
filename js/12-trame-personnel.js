@@ -90,9 +90,7 @@ function buildTrameModaliteTag(activity, key, staffId) {
   tag.className = "chip modalite-tag" + (activity.urgence ? " urgence-tag" : "") +
     (vacSpec.length === 1 ? ` spec-${vacSpec[0]}` : vacSpec.length === 2 ? " spec-mixed" : "");
   if (vacSpec.length === 2) {
-    const c1 = SPECIALITES[vacSpec[0]];
-    const c2 = SPECIALITES[vacSpec[1]];
-    tag.style.cssText = `background: linear-gradient(135deg, ${c1.bg} 50%, ${c2.bg} 50%); color:#1f2937;`;
+    tag.style.cssText = mixedSpecChipStyle(vacSpec);
   }
   tag.textContent = activity.nom;
   tag.draggable = true;

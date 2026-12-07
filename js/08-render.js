@@ -938,9 +938,15 @@ function buildVacationSpecTag(specs, specKey, isWeeklyOverride) {
   const mixed = specs.length === 2;
   tag.className = "chip vacation-spec-tag" + (mixed ? " vacation-spec-tag-mixed" : "") + (isWeeklyOverride ? " vacation-spec-tag-weekly" : "");
   if (mixed) {
-    const c1 = SPECIALITES[specs[0]];
-    const c2 = SPECIALITES[specs[1]];
-    tag.style.cssText = `background: linear-gradient(135deg, ${c1.bg} 50%, ${c2.bg} 50%); color:#1f2937;`;
+    tag.style.cssText = mixedSpecChipStyle(specs);
+    // Exception de semaine (RG-024) : garde la bordure grise en tirets de .vacation-spec-tag-weekly,
+    // comme pour une spécialité simple -- sinon la bordure bicolore inline la masquerait.
+    if (isWeeklyOverride) {
+      const c1 = SPECIALITES[specs[0]];
+      const c2 = SPECIALITES[specs[1]];
+      tag.style.background = `linear-gradient(135deg, ${c1.bg} 50%, ${c2.bg} 50%)`;
+      tag.style.borderColor = "";
+    }
   } else {
     const spec = SPECIALITES[specs[0]];
     tag.style.cssText = `background-color:${spec.bg};color:${spec.text};`;

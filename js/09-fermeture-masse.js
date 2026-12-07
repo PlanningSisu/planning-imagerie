@@ -338,9 +338,7 @@ function buildModaliteTag(activity, key, staffId, { draggable = false } = {}) {
     (isViolation ? " chip-absence-violation" : "") +
     (locked ? " chip-week-locked" : "");
   if (vacSpec.length === 2) {
-    const c1 = SPECIALITES[vacSpec[0]];
-    const c2 = SPECIALITES[vacSpec[1]];
-    tag.style.cssText = `background: linear-gradient(135deg, ${c1.bg} 50%, ${c2.bg} 50%); color:#1f2937;`;
+    tag.style.cssText = mixedSpecChipStyle(vacSpec);
   }
   if (locked) {
     tag.title = "Semaine verrouillée";

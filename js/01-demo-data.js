@@ -41,6 +41,23 @@ function vacationSpecLabel(specs) {
   return specs.map((k) => SPECIALITES[k].label).join(" + ");
 }
 
+// Style inline d'une pastille/étiquette de vacation mixte (RG-045), aligné sur les pastilles de
+// spécialité simple (07/12/2026, retour de Samir : "les couleurs semblent curieuses, harmonise") :
+// une pastille simple a une bordure ET un texte de la couleur vive de sa spécialité, la 1re version
+// mixte avait une bordure grise neutre et un texte gris foncé, et ses 2 fonds pastel (très proches,
+// ex. vert/bleu pâles) rendaient la diagonale à peine visible. Désormais la BORDURE suit exactement
+// la même diagonale 135° que le fond, avec les couleurs vives `border` (2 fonds superposés : le
+// dégradé pastel limité à padding-box, le dégradé vif en border-box visible à travers une bordure
+// transparente -- border-color par côté faisait un raccord bizarre sur une pilule arrondie), et le
+// texte prend la couleur `text` de la 1re spécialité. `specs` = tableau normalisé de 2 clés.
+function mixedSpecChipStyle(specs) {
+  const c1 = SPECIALITES[specs[0]];
+  const c2 = SPECIALITES[specs[1]];
+  return `background: linear-gradient(135deg, ${c1.bg} 50%, ${c2.bg} 50%) padding-box,` +
+    ` linear-gradient(135deg, ${c1.border} 50%, ${c2.border} 50%) border-box;` +
+    `border-color: transparent;color:${c1.text};`;
+}
+
 // Compétences (js/16-gestion-personnel.js, person.competences) : catalogue PLUS LARGE que les 5
 // spécialités officielles ci-dessus -- une compétence peut exister sans être une spécialité
 // assignable à une vacation (ex. "Mammo", 10/08/2026 : aucune case n'a jamais "Mammo" comme

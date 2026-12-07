@@ -101,12 +101,10 @@ function computeVacationStatsForWeek(monday) {
           groupKey = `${family}:${specPart}`;
           sortLabel = STATS_FAMILY_LABELS[family] || activity.nom;
           // RG-045 (07/12/2026, demande de Samir : "badge combiné dédié") : une vacation mixte obtient
-          // son propre badge, jamais fusionné avec les 2 badges de spécialité simple -- le libellé le
-          // rend explicite (ex. "IRM (Dig+Uro)") puisque la couleur seule ne suffirait pas à distinguer
-          // 2 spécialités d'une 3e combinaison possible.
-          label = specialite.length === 2
-            ? `${sortLabel} (${specialite.map((k) => SPECIALITES[k].abbrev).join("+")})`
-            : sortLabel;
+          // son propre badge (groupKey distinct), jamais fusionné avec les 2 badges de spécialité
+          // simple. Libellé identique aux autres (ex. "IRM"), sans suffixe "(Dig+Uro)" -- retiré le
+          // même jour à la demande de Samir pour harmoniser, le dégradé bicolore suffit à le distinguer.
+          label = sortLabel;
           isUrgence = false;
         }
 
@@ -191,8 +189,8 @@ function sortedStatsBadges(entry) {
     const aIdx = aKey ? SPECIALITE_ORDER.indexOf(aKey) : SPECIALITE_ORDER.length;
     const bIdx = bKey ? SPECIALITE_ORDER.indexOf(bKey) : SPECIALITE_ORDER.length;
     if (aIdx !== bIdx) return aIdx - bIdx;
-    // `sortLabel` (famille seule, ex. "IRM") plutôt que `label` (qui porte le suffixe "(Dig+Uro)"
-    // pour un badge mixte et ne matcherait jamais STATS_TYPE_ORDER).
+    // `sortLabel` (famille seule, ex. "IRM") -- identique à `label` depuis le retrait du suffixe
+    // "(Dig+Uro)" des badges mixtes (07/12/2026), gardé à part au cas où le libellé divergerait.
     return STATS_TYPE_ORDER.indexOf(a.sortLabel) - STATS_TYPE_ORDER.indexOf(b.sortLabel);
   });
   return list;
@@ -413,9 +411,7 @@ function computeVacationStatsForPeriod(startIso, endIso) {
           const specPart = specialite.length ? specialite.join("+") : "none";
           groupKey = `${family}:${specPart}`;
           sortLabel = STATS_FAMILY_LABELS[family] || activity.nom;
-          label = specialite.length === 2
-            ? `${sortLabel} (${specialite.map((k) => SPECIALITES[k].abbrev).join("+")})`
-            : sortLabel;
+          label = sortLabel; // RG-045 : pas de suffixe "(Dig+Uro)", voir le même bloc plus haut
           isUrgence = false;
         }
 
@@ -833,9 +829,7 @@ function renderStatsView() {
             span.className = statBadgeClass(badge) + " stats-badge";
             // RG-045 : badge mixte -- dégradé diagonal 2 couleurs, même patron que chipVisual()/.spec-split.
             if (badge.specialite && badge.specialite.length === 2) {
-              const c1 = SPECIALITES[badge.specialite[0]];
-              const c2 = SPECIALITES[badge.specialite[1]];
-              span.style.cssText = `background: linear-gradient(135deg, ${c1.bg} 50%, ${c2.bg} 50%); color:#1f2937;`;
+              span.style.cssText = mixedSpecChipStyle(badge.specialite);
             }
             span.textContent = `${badge.count} ${badge.label}`;
             td.appendChild(span);

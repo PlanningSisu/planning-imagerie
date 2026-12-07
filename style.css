@@ -1298,7 +1298,8 @@ tr.group-end td {
 /* RG-045 (07/12/2026) : équivalent de .chip.spec-split, mais pour une VACATION mixte (2 spécialités
    propriétaires) plutôt qu'une personne à 2 spécialités -- étiquette de modalité (buildModaliteTag/
    buildTrameModaliteTag), chip Trame Vacation (buildVacationSpecTag) et badge Stats dédié. Même
-   patron : bordure/texte neutres ici, le dégradé réel est posé en inline par chaque appelant. */
+   patron : bordure/texte neutres ici en repli, le vrai rendu (fond + bordure bicolores, texte coloré)
+   est posé en inline par chaque appelant via mixedSpecChipStyle() (js/01-demo-data.js). */
 .chip.spec-mixed {
   border-color: #64748b;
   color: #1f2937;
