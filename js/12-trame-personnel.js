@@ -83,9 +83,17 @@ function buildTPTag(flagKey) {
 function buildTrameModaliteTag(activity, key, staffId) {
   const tag = document.createElement("span");
   // RG-017 : même teinte par spécialité que buildModaliteTag() -- `key` est déjà au format
-  // trameKey()/vacationSpecKey() ici (pas de weekKey à retirer), lecture directe.
-  const vacSpec = state.vacationSpecialites[key];
-  tag.className = "chip modalite-tag" + (activity.urgence ? " urgence-tag" : "") + (vacSpec ? ` spec-${vacSpec}` : "");
+  // trameKey()/vacationSpecKey() ici (pas de weekKey à retirer), lecture directe RAW (structurel,
+  // la Trame Personnel n'a pas de notion de semaine affichée -- voir CLAUDE.md §6.19).
+  // RG-045 (07/12/2026) : normalise au cas où la valeur brute est une paire mixte.
+  const vacSpec = normalizeVacationSpec(state.vacationSpecialites[key]);
+  tag.className = "chip modalite-tag" + (activity.urgence ? " urgence-tag" : "") +
+    (vacSpec.length === 1 ? ` spec-${vacSpec[0]}` : vacSpec.length === 2 ? " spec-mixed" : "");
+  if (vacSpec.length === 2) {
+    const c1 = SPECIALITES[vacSpec[0]];
+    const c2 = SPECIALITES[vacSpec[1]];
+    tag.style.cssText = `background: linear-gradient(135deg, ${c1.bg} 50%, ${c2.bg} 50%); color:#1f2937;`;
+  }
   tag.textContent = activity.nom;
   tag.draggable = true;
   tag.addEventListener("dragstart", (e) => {

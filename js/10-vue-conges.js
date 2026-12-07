@@ -484,13 +484,15 @@ function openVacationSpecWeekMenu(specKey, x, y) {
   const wk = weekKey(getMonday(state.weekOffset));
   const weeklyKey = `${wk}|${specKey}`;
   const hasOverride = Object.prototype.hasOwnProperty.call(state.vacationSpecialitesWeekly, weeklyKey);
-  const currentOverride = state.vacationSpecialitesWeekly[weeklyKey];
+  // RG-045 (07/12/2026) : tableau normalisé, l'exception peut désormais être une paire mixte.
+  const currentOverride = normalizeVacationSpec(state.vacationSpecialitesWeekly[weeklyKey]);
 
   menu.innerHTML = "";
   Object.entries(SPECIALITES).forEach(([key, spec]) => {
     const btn = document.createElement("button");
     btn.type = "button";
-    btn.textContent = (hasOverride && currentOverride === key ? "✓ " : "") + spec.label + " (cette semaine)";
+    const isCurrent = hasOverride && currentOverride.length === 1 && currentOverride[0] === key;
+    btn.textContent = (isCurrent ? "✓ " : "") + spec.label + " (cette semaine)";
     btn.addEventListener("click", (e) => {
       e.stopPropagation();
       setVacationSpecialiteForCurrentWeek(specKey, key);
@@ -499,6 +501,27 @@ function openVacationSpecWeekMenu(specKey, x, y) {
       menu.classList.add("hidden");
     });
     menu.appendChild(btn);
+  });
+
+  // RG-045 : mêmes 6 paires mixtes que le popover structurel (clic gauche, voir
+  // renderVacationSpecPopoverContent()), mais pour une exception propre à LA SEMAINE AFFICHÉE.
+  const mixableKeys = SPECIALITE_ORDER.filter((k) => k !== "os");
+  mixableKeys.forEach((k1, i) => {
+    mixableKeys.slice(i + 1).forEach((k2) => {
+      const pair = normalizeVacationSpec([k1, k2]);
+      const btn = document.createElement("button");
+      btn.type = "button";
+      const isCurrent = hasOverride && currentOverride.length === 2 && currentOverride[0] === pair[0] && currentOverride[1] === pair[1];
+      btn.textContent = (isCurrent ? "✓ " : "") + vacationSpecLabel(pair) + " -- mixte (cette semaine)";
+      btn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        setVacationSpecialiteForCurrentWeek(specKey, pair);
+        saveState();
+        render();
+        menu.classList.add("hidden");
+      });
+      menu.appendChild(btn);
+    });
   });
 
   if (hasOverride) {

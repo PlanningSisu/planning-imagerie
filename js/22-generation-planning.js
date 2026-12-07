@@ -186,8 +186,11 @@ function isGenerationCandidateHardBlocked(person, activityId, day, creneauId) {
 // de compromis, pour aucun grade -- un trou visible vaut mieux qu'une composition qui a l'air bonne
 // sans respecter la spécialité.
 function generationCandidateMatchesSpecialite(person, activityId, day, creneauId, vacSpec) {
-  if (!vacSpec) return true;
-  if (personSatisfiesSpecialite(person, vacSpec, activityId)) return true;
+  // RG-045 (07/12/2026) : `vacSpec` est maintenant un tableau (0, 1 ou 2 clés) -- une vacation
+  // mixte exige la personne pour LES DEUX (personSatisfiesAllSpecialites(), même logique ET que la
+  // violation RG-001 affichée à l'écran).
+  if (!vacSpec || !vacSpec.length) return true;
+  if (personSatisfiesAllSpecialites(person, vacSpec, activityId)) return true;
   const override = specialiteOverrideForPerson(person, activityId, day, creneauId);
   return override === "ignore" || override === "downgrade";
 }
@@ -231,8 +234,10 @@ function computeSpecialiteModalityFamilies() {
       DAYS.forEach((day) => {
         CRENEAUX.forEach((creneau) => {
           if (!isCreneauApplicable(activityId, creneau.id)) return;
-          const spec = state.vacationSpecialites[vacationSpecKey(activityId, day, creneau.id)];
-          if (spec && bySpec[spec]) bySpec[spec].add(family);
+          // RG-045 : une vacation mixte (2 spécialités) compte pour LES DEUX -- chacune est bien
+          // "réellement propriétaire" de cette case.
+          const specs = normalizeVacationSpec(state.vacationSpecialites[vacationSpecKey(activityId, day, creneau.id)]);
+          specs.forEach((spec) => { if (bySpec[spec]) bySpec[spec].add(family); });
         });
       });
     });
@@ -266,13 +271,17 @@ function generationInternBucketForCell(person, activityId, creneauId, vacSpec, s
     return { bucket: "urgence", sub: activityId, subCount: 2 };
   }
   const family = GENERATION_FAMILY_BY_ACTIVITY[activityId];
-  if (!family || !vacSpec) return null;
+  if (!family || !vacSpec || !vacSpec.length) return null;
   const specs = orderedSpecialites(person); // toujours 2 ici, vérifié par l'appelant
-  const families = specialiteFamilies[vacSpec] || [];
+  // RG-045 (07/12/2026) : `vacSpec` peut désormais porter 2 clés (vacation mixte) -- retient la
+  // première qui correspond à une des 2 spécialités de LA PERSONNE (jamais les deux à la fois, un
+  // seul bucket par case, même esprit best-effort que le reste de RG-034).
+  const matched = vacSpec.find((s) => s === specs[0] || s === specs[1]);
+  if (!matched) return null;
+  const families = specialiteFamilies[matched] || [];
   const subCount = Math.max(1, families.length);
-  if (vacSpec === specs[0]) return { bucket: "spe1", sub: family, subCount };
-  if (vacSpec === specs[1]) return { bucket: "spe2", sub: family, subCount };
-  return null;
+  if (matched === specs[0]) return { bucket: "spe1", sub: family, subCount };
+  return { bucket: "spe2", sub: family, subCount };
 }
 
 // Ajustement de score : NÉGATIF = bonus (rend le candidat plus attractif), POSITIF = pénalité. `0` pour
@@ -434,7 +443,7 @@ function fillGenerationCell({ key, activityId, day, creneau, rule, load, capacit
       candidate = tryStealForGeneration({ activityId, day, creneau, wantGrade, vacSpec, bucketVacSpec: cellVacSpec, excludeIds: list, load, capacity, deviations, internBalance, specialiteFamilies });
     }
     if (!candidate) {
-      const specText = vacSpec ? ` avec la spécialité ${SPECIALITES[vacSpec].label}` : "";
+      const specText = vacSpec && vacSpec.length ? ` avec la spécialité ${vacationSpecLabel(vacSpec)}` : "";
       unresolved.push({
         key,
         message: `${rule.labelPrefix}, ${day} ${creneau.label} : pas assez de ${wantGrade === "senior" ? "séniors" : "internes"} disponibles${specText}.`,

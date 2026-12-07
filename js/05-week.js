@@ -131,7 +131,10 @@ function ensureTrameHistoryInitialized() {
   state.trameHistory = {
     since: weekKey(getMonday(0)),
     baseTrame: JSON.parse(JSON.stringify(state.trame || {})),
-    baseSpecs: { ...(state.vacationSpecialites || {}) },
+    // Copie profonde (pas un simple spread) : depuis RG-045 (07/12/2026), une valeur peut être un
+    // tableau (vacation mixte) -- un spread superficiel partagerait la MÊME référence de tableau
+    // entre state.vacationSpecialites et cette snapshot, risquant une mutation croisée involontaire.
+    baseSpecs: JSON.parse(JSON.stringify(state.vacationSpecialites || {})),
     trame: {},
     specs: {},
   };
@@ -191,7 +194,9 @@ function recordTrameHistory(fromOverride) {
   const h = ensureTrameHistoryInitialized();
   const from = fromOverride || trameEffectiveFromWeek();
   recordTrameHistoryFor(state.trame || {}, h.trame, h.baseTrame, from, (v) => (v ? [...v] : []));
-  recordTrameHistoryFor(state.vacationSpecialites || {}, h.specs, h.baseSpecs, from, (v) => v || null);
+  // RG-045 : clone un tableau (vacation mixte) plutôt que de réutiliser la même référence -- même
+  // raison que le JSON.parse(JSON.stringify(...)) de baseSpecs ci-dessus.
+  recordTrameHistoryFor(state.vacationSpecialites || {}, h.specs, h.baseSpecs, from, (v) => (Array.isArray(v) ? [...v] : (v || null)));
 }
 
 // Trame Personnel en vigueur pour la case `tKey` la semaine `wk`. `null` = rien (semaine passée
@@ -310,15 +315,18 @@ function propagateTrameRemovalFromWeeks(activityId, day, creneauId, staffId) {
   return removed;
 }
 
+// RG-045 (07/12/2026) : renvoie toujours un TABLEAU normalisé (0, 1 ou 2 clés SPECIALITES) --
+// jamais une chaîne brute, jamais `undefined` -- via normalizeVacationSpec(), quelle que soit la
+// forme de la donnée brute sous-jacente (ancienne valeur = chaîne, nouvelle = tableau mixte).
 function effectiveVacationSpecialiteForWeek(activityId, day, creneauId, weekKeyPart) {
   const baseKey = vacationSpecKey(activityId, day, creneauId);
   const weeklyKey = `${weekKeyPart}|${baseKey}`;
   if (Object.prototype.hasOwnProperty.call(state.vacationSpecialitesWeekly, weeklyKey)) {
-    return state.vacationSpecialitesWeekly[weeklyKey];
+    return normalizeVacationSpec(state.vacationSpecialitesWeekly[weeklyKey]);
   }
   const fromHistory = vacationSpecForWeekFromHistory(baseKey, weekKeyPart); // trame datée (24/10/2026)
-  if (fromHistory !== undefined) return fromHistory || undefined;
-  return state.vacationSpecialites[baseKey];
+  if (fromHistory !== undefined) return normalizeVacationSpec(fromHistory);
+  return normalizeVacationSpec(state.vacationSpecialites[baseKey]);
 }
 
 // Variante pour la semaine ACTUELLEMENT AFFICHÉE (state.weekOffset) -- la majorité des lectures
@@ -348,7 +356,9 @@ function setVacationSpecialiteForCurrentWeek(specKey, specialiteKey) {
   if (specialiteKey === "clear") {
     delete state.vacationSpecialitesWeekly[weeklyKey];
   } else {
-    state.vacationSpecialitesWeekly[weeklyKey] = specialiteKey;
+    // RG-045 : normalise à l'écriture (accepte aussi bien une clé simple qu'une paire mixte) --
+    // stocke toujours la forme canonique, lue ensuite sans surprise par effectiveVacationSpecialiteForWeek().
+    state.vacationSpecialitesWeekly[weeklyKey] = normalizeVacationSpec(specialiteKey);
   }
 }
 

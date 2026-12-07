@@ -87,17 +87,26 @@ function computeVacationStatsForWeek(monday) {
           return;
         }
 
-        let groupKey, label, specialite, isUrgence;
+        let groupKey, label, sortLabel, specialite, isUrgence;
         if (activity.urgence) {
           groupKey = `urgence:${activity.id}`;
           label = activity.nom;
-          specialite = null;
+          sortLabel = label;
+          specialite = [];
           isUrgence = true;
         } else {
           const family = activityStatsFamily(activity);
-          specialite = effectiveVacationSpecialiteForWeek(activity.id, day, creneau.id, weekKey(monday)) || null; // RG-024
-          groupKey = `${family}:${specialite || "none"}`;
-          label = STATS_FAMILY_LABELS[family] || activity.nom;
+          specialite = effectiveVacationSpecialiteForWeek(activity.id, day, creneau.id, weekKey(monday)); // RG-024/RG-045, tableau normalisé
+          const specPart = specialite.length ? specialite.join("+") : "none";
+          groupKey = `${family}:${specPart}`;
+          sortLabel = STATS_FAMILY_LABELS[family] || activity.nom;
+          // RG-045 (07/12/2026, demande de Samir : "badge combiné dédié") : une vacation mixte obtient
+          // son propre badge, jamais fusionné avec les 2 badges de spécialité simple -- le libellé le
+          // rend explicite (ex. "IRM (Dig+Uro)") puisque la couleur seule ne suffirait pas à distinguer
+          // 2 spécialités d'une 3e combinaison possible.
+          label = specialite.length === 2
+            ? `${sortLabel} (${specialite.map((k) => SPECIALITES[k].abbrev).join("+")})`
+            : sortLabel;
           isUrgence = false;
         }
 
@@ -107,7 +116,7 @@ function computeVacationStatsForWeek(monday) {
           entry.total++;
           entry.days.add(day);
           if (!entry.badges.has(groupKey)) {
-            entry.badges.set(groupKey, { count: 0, label, specialite, isUrgence, activityId: activity.id });
+            entry.badges.set(groupKey, { count: 0, label, sortLabel, specialite, isUrgence, activityId: activity.id });
           }
           entry.badges.get(groupKey).count++;
         });
@@ -175,10 +184,16 @@ function sortedStatsBadges(entry) {
     if (a.isUrgence) {
       return state.activities.findIndex((x) => x.id === a.activityId) - state.activities.findIndex((x) => x.id === b.activityId);
     }
-    const aIdx = a.specialite ? SPECIALITE_ORDER.indexOf(a.specialite) : SPECIALITE_ORDER.length;
-    const bIdx = b.specialite ? SPECIALITE_ORDER.indexOf(b.specialite) : SPECIALITE_ORDER.length;
+    // RG-045 : `specialite` est un tableau -- trie sur la 1re clé (une vacation mixte se range donc
+    // avec le groupe de couleur de sa 1re spécialité, ex. Dig+Uro juste après les badges 100% Digestif).
+    const aKey = a.specialite && a.specialite.length ? a.specialite[0] : null;
+    const bKey = b.specialite && b.specialite.length ? b.specialite[0] : null;
+    const aIdx = aKey ? SPECIALITE_ORDER.indexOf(aKey) : SPECIALITE_ORDER.length;
+    const bIdx = bKey ? SPECIALITE_ORDER.indexOf(bKey) : SPECIALITE_ORDER.length;
     if (aIdx !== bIdx) return aIdx - bIdx;
-    return STATS_TYPE_ORDER.indexOf(a.label) - STATS_TYPE_ORDER.indexOf(b.label);
+    // `sortLabel` (famille seule, ex. "IRM") plutôt que `label` (qui porte le suffixe "(Dig+Uro)"
+    // pour un badge mixte et ne matcherait jamais STATS_TYPE_ORDER).
+    return STATS_TYPE_ORDER.indexOf(a.sortLabel) - STATS_TYPE_ORDER.indexOf(b.sortLabel);
   });
   return list;
 }
@@ -189,8 +204,11 @@ function sortedStatsBadges(entry) {
 // pour cette vue, tout est déjà cohérent avec le reste de l'appli.
 function statBadgeClass(badge) {
   if (badge.isUrgence) return "chip modalite-tag urgence-tag";
-  if (!badge.specialite) return "chip spec-none";
-  return `chip spec-${badge.specialite}`;
+  if (!badge.specialite || !badge.specialite.length) return "chip spec-none";
+  // RG-045 : badge mixte -- classe générique, couleurs posées en inline par l'appelant (voir
+  // renderStatsView(), même patron que .spec-split pour une personne).
+  if (badge.specialite.length === 2) return "chip spec-mixed";
+  return `chip spec-${badge.specialite[0]}`;
 }
 
 // Lundi de la semaine contenant `d` (24/07/2026, mode "Période") -- même logique que getMonday(),
@@ -382,17 +400,22 @@ function computeVacationStatsForPeriod(startIso, endIso) {
           return;
         }
 
-        let groupKey, label, specialite, isUrgence;
+        let groupKey, label, sortLabel, specialite, isUrgence;
         if (activity.urgence) {
           groupKey = `urgence:${activity.id}`;
           label = activity.nom;
-          specialite = null;
+          sortLabel = label;
+          specialite = [];
           isUrgence = true;
         } else {
           const family = activityStatsFamily(activity);
-          specialite = effectiveVacationSpecialiteForWeek(activity.id, dayName, creneau.id, weekKeyPart) || null; // RG-024
-          groupKey = `${family}:${specialite || "none"}`;
-          label = STATS_FAMILY_LABELS[family] || activity.nom;
+          specialite = effectiveVacationSpecialiteForWeek(activity.id, dayName, creneau.id, weekKeyPart); // RG-024/RG-045, tableau normalisé
+          const specPart = specialite.length ? specialite.join("+") : "none";
+          groupKey = `${family}:${specPart}`;
+          sortLabel = STATS_FAMILY_LABELS[family] || activity.nom;
+          label = specialite.length === 2
+            ? `${sortLabel} (${specialite.map((k) => SPECIALITES[k].abbrev).join("+")})`
+            : sortLabel;
           isUrgence = false;
         }
 
@@ -402,7 +425,7 @@ function computeVacationStatsForPeriod(startIso, endIso) {
           entry.total++;
           entry.days.add(iso);
           if (!entry.badges.has(groupKey)) {
-            entry.badges.set(groupKey, { count: 0, label, specialite, isUrgence, activityId: activity.id });
+            entry.badges.set(groupKey, { count: 0, label, sortLabel, specialite, isUrgence, activityId: activity.id });
           }
           entry.badges.get(groupKey).count++;
         });
@@ -808,6 +831,12 @@ function renderStatsView() {
             anyBadge = true;
             const span = document.createElement("span");
             span.className = statBadgeClass(badge) + " stats-badge";
+            // RG-045 : badge mixte -- dégradé diagonal 2 couleurs, même patron que chipVisual()/.spec-split.
+            if (badge.specialite && badge.specialite.length === 2) {
+              const c1 = SPECIALITES[badge.specialite[0]];
+              const c2 = SPECIALITES[badge.specialite[1]];
+              span.style.cssText = `background: linear-gradient(135deg, ${c1.bg} 50%, ${c2.bg} 50%); color:#1f2937;`;
+            }
             span.textContent = `${badge.count} ${badge.label}`;
             td.appendChild(span);
           });

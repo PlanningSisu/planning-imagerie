@@ -42,6 +42,23 @@ function applyChipVisual(el, person) {
   if (style) el.style.cssText += style;
 }
 
+// RG-045 (07/12/2026) : applique la teinte "spécialité propriétaire de la vacation" à une case
+// (vue Modalité/Spécialités Vacations) -- `specs` est le tableau normalisé renvoyé par
+// effectiveVacationSpecialite(). 1 spécialité = classe .tint-xxx statique (comme avant, couleur
+// déjà codée dans style.css) ; 2 (vacation mixte) = classe générique .tint-mixed dont les 2
+// couleurs sont fournies via variables CSS inline -- jamais un `background` direct en inline, pour
+// ne pas prendre le pas sur :hover/.drag-over (voir le commentaire au-dessus de .tint-xxx dans
+// style.css : spécificité volontairement plus faible qu'eux, une valeur inline gagnerait toujours).
+function applyVacationSpecTint(el, specs) {
+  if (specs.length === 1) {
+    el.classList.add(`tint-${specs[0]}`);
+  } else if (specs.length === 2) {
+    el.classList.add("tint-mixed");
+    el.style.setProperty("--tint-mixed-c1", SPECIALITES[specs[0]].bg);
+    el.style.setProperty("--tint-mixed-c2", SPECIALITES[specs[1]].bg);
+  }
+}
+
 // Pastille assignée dans une case du planning (vue Modalité), avec bouton de retrait et
 // glisser-déposer vers une autre case pour déplacer la personne (voir handleAssignmentDrop()).
 function buildAssignedChip(person, key, day) {
@@ -670,12 +687,13 @@ function buildModaliteCell(activity, day, creneau) {
   const locked = isWeekLocked(key.split("|")[0]);
   if (locked) td.classList.add("cell-week-locked");
 
-  const vacSpec = effectiveVacationSpecialite(activity.id, day, creneau.id); // RG-024 : exception de la semaine si elle existe.
-  if (vacSpec) td.classList.add(`tint-${vacSpec}`);
+  const vacSpec = effectiveVacationSpecialite(activity.id, day, creneau.id); // RG-024/RG-045 : tableau normalisé (exception de semaine si elle existe).
+  applyVacationSpecTint(td, vacSpec);
 
   // RG-011 : une vacation de spécialité "Os" n'est jamais assignable -- même comportement
   // bloquant qu'une fermeture (RG-010), mais piloté par vacationSpecialites (structurel).
-  const osBlocked = !closed && vacSpec === "os";
+  // "Os" n'est jamais mixable (normalizeVacationSpec()), donc ce test reste "1 seule spécialité, et c'est Os".
+  const osBlocked = !closed && vacSpec.length === 1 && vacSpec[0] === "os";
 
   if (closed) {
     td.classList.add("cell-closed");
@@ -877,7 +895,7 @@ function buildVacationSpecCell(activity, day, creneau) {
   td.className = "slot-cell";
 
   const specKey = vacationSpecKey(activity.id, day, creneau.id);
-  const spec = effectiveVacationSpecialite(activity.id, day, creneau.id); // RG-024 : exception de la semaine si elle existe.
+  const spec = effectiveVacationSpecialite(activity.id, day, creneau.id); // RG-024/RG-045 : tableau normalisé (exception de semaine si elle existe).
   const isWeeklyOverride = isVacationSpecialiteWeeklyOverride(activity.id, day, creneau.id);
   const closureKey = cellKey(activity.id, day, creneau.id);
   const closed = !!state.fermetures[closureKey];
@@ -890,11 +908,11 @@ function buildVacationSpecCell(activity, day, creneau) {
     td.classList.add("cell-closed");
     td.appendChild(buildFermetureTag(closureKey));
   }
-  if (spec) {
-    td.classList.add(`tint-${spec}`);
+  if (spec.length) {
+    applyVacationSpecTint(td, spec);
     td.appendChild(buildVacationSpecTag(spec, specKey, isWeeklyOverride));
   }
-  if (!closed && !spec) {
+  if (!closed && !spec.length) {
     const hint = document.createElement("span");
     hint.className = "empty-hint";
     hint.textContent = "+ ajouter";
@@ -912,12 +930,22 @@ function buildVacationSpecCell(activity, day, creneau) {
   return td;
 }
 
-function buildVacationSpecTag(specKeyName, specKey, isWeeklyOverride) {
-  const spec = SPECIALITES[specKeyName];
+// RG-045 (07/12/2026) : `specs` est désormais un tableau normalisé (1 ou 2 clés) -- 2 = vacation
+// mixte, rendue en dégradé diagonal 2 couleurs (même patron que chipVisual()/.spec-split pour une
+// personne à 2 spécialités), avec une classe dédiée .vacation-spec-tag-mixed pour la distinguer.
+function buildVacationSpecTag(specs, specKey, isWeeklyOverride) {
   const tag = document.createElement("span");
-  tag.className = "chip vacation-spec-tag" + (isWeeklyOverride ? " vacation-spec-tag-weekly" : "");
-  tag.style.cssText = `background-color:${spec.bg};color:${spec.text};`;
-  tag.textContent = spec.label;
+  const mixed = specs.length === 2;
+  tag.className = "chip vacation-spec-tag" + (mixed ? " vacation-spec-tag-mixed" : "") + (isWeeklyOverride ? " vacation-spec-tag-weekly" : "");
+  if (mixed) {
+    const c1 = SPECIALITES[specs[0]];
+    const c2 = SPECIALITES[specs[1]];
+    tag.style.cssText = `background: linear-gradient(135deg, ${c1.bg} 50%, ${c2.bg} 50%); color:#1f2937;`;
+  } else {
+    const spec = SPECIALITES[specs[0]];
+    tag.style.cssText = `background-color:${spec.bg};color:${spec.text};`;
+  }
+  tag.textContent = vacationSpecLabel(specs);
   tag.title = isWeeklyOverride
     ? "Exception pour cette semaine -- clic droit sur la case pour la modifier/retirer"
     : "Valeur structurelle (toutes les semaines)";
@@ -1143,10 +1171,11 @@ function renderVacationSpecPopoverContent(specKey, activity, day, creneau) {
   // case) ne modifie et n'affiche jamais que celle-là dans sa liste d'options ; l'exception de
   // semaine (si elle existe) est affichée à part, modifiable uniquement via le clic droit sur la
   // case (openVacationSpecWeekMenu()) -- distinction volontaire pour ne jamais confondre les deux.
-  const current = state.vacationSpecialites[specKey];
+  // RG-045 (07/12/2026) : tableaux normalisés (1 ou 2 clés) depuis l'introduction des vacations mixtes.
+  const current = normalizeVacationSpec(state.vacationSpecialites[specKey]);
   const weeklyOverride = isVacationSpecialiteWeeklyOverride(activity.id, day, creneau.id)
     ? effectiveVacationSpecialite(activity.id, day, creneau.id)
-    : null;
+    : [];
   const closureKey = cellKey(activity.id, day, creneau.id);
   const closed = !!state.fermetures[closureKey];
 
@@ -1155,7 +1184,7 @@ function renderVacationSpecPopoverContent(specKey, activity, day, creneau) {
     <strong>${activity.nom}</strong><br>
     <span style="font-size:12px;color:#6b7280;">${day} — ${creneau.label}</span>
     <div id="popAssigned" class="popover-assigned"></div>
-    ${weeklyOverride ? '<div class="vacation-spec-weekly-hint">Exception pour cette semaine -- clic droit sur la case pour la changer.</div>' : ""}
+    ${weeklyOverride.length ? '<div class="vacation-spec-weekly-hint">Exception pour cette semaine -- clic droit sur la case pour la changer.</div>' : ""}
     <div class="popover-select-list vacation-spec-options"></div>
   `;
 
@@ -1166,27 +1195,27 @@ function renderVacationSpecPopoverContent(specKey, activity, day, creneau) {
       renderVacationSpecPopoverContent(specKey, activity, day, creneau)
     );
   }
-  if (weeklyOverride) {
+  if (weeklyOverride.length) {
     const weeklyTag = buildVacationSpecTag(weeklyOverride, specKey, true);
     assignedContainer.appendChild(weeklyTag);
     weeklyTag.querySelector(".remove").addEventListener("click", () =>
       renderVacationSpecPopoverContent(specKey, activity, day, creneau)
     );
   }
-  if (current) {
+  if (current.length) {
     const structuralTag = buildVacationSpecTag(current, specKey, false);
     assignedContainer.appendChild(structuralTag);
     structuralTag.querySelector(".remove").addEventListener("click", () =>
       renderVacationSpecPopoverContent(specKey, activity, day, creneau)
     );
   }
-  if (!closed && !current && !weeklyOverride) {
+  if (!closed && !current.length && !weeklyOverride.length) {
     assignedContainer.innerHTML = '<span class="empty-hint">Aucune spécialité définie pour l\'instant</span>';
   }
 
   const optionsList = pop.querySelector(".vacation-spec-options");
   Object.entries(SPECIALITES).forEach(([key, spec]) => {
-    if (key === current) return;
+    if (current.length === 1 && current[0] === key) return;
     const row = document.createElement("div");
     row.className = "popover-select-option";
     row.style.cssText = `background-color:${spec.bg};color:${spec.text};`;
@@ -1200,6 +1229,31 @@ function renderVacationSpecPopoverContent(specKey, activity, day, creneau) {
       renderVacationSpecPopoverContent(specKey, activity, day, creneau);
     });
     optionsList.appendChild(row);
+  });
+
+  // RG-045 (07/12/2026, demande de Samir : "une vacation qui maintenant est mixte... autant le
+  // faire de manière pérenne avec une option de configuration") : une vacation peut appartenir à 2
+  // spécialités à la fois -- choix par PAIRE fixe (4 spécialités mixables hors "Os" -> C(4,2) = 6
+  // paires), assez peu nombreuses pour être listées directement plutôt qu'un sélecteur à 2 cases.
+  const mixableKeys = SPECIALITE_ORDER.filter((k) => k !== "os");
+  mixableKeys.forEach((k1, i) => {
+    mixableKeys.slice(i + 1).forEach((k2) => {
+      const pair = normalizeVacationSpec([k1, k2]);
+      if (current.length === 2 && current[0] === pair[0] && current[1] === pair[1]) return;
+      const row = document.createElement("div");
+      row.className = "popover-select-option vacation-spec-mixed-option";
+      const c1 = SPECIALITES[pair[0]];
+      const c2 = SPECIALITES[pair[1]];
+      row.style.cssText = `background: linear-gradient(135deg, ${c1.bg} 50%, ${c2.bg} 50%); color:#1f2937;`;
+      row.textContent = `${vacationSpecLabel(pair)} (mixte)`;
+      row.addEventListener("click", () => {
+        state.vacationSpecialites[specKey] = pair;
+        saveState();
+        render();
+        renderVacationSpecPopoverContent(specKey, activity, day, creneau);
+      });
+      optionsList.appendChild(row);
+    });
   });
 
   if (!closed) {

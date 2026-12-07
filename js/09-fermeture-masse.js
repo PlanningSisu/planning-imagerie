@@ -18,7 +18,8 @@ function activityApplicableCreneaux(activity) {
 }
 
 function isVacationCellOs(activity, day, creneau) {
-  return effectiveVacationSpecialite(activity.id, day, creneau.id) === "os"; // RG-024
+  const specs = effectiveVacationSpecialite(activity.id, day, creneau.id); // RG-024/RG-045 (tableau normalisé)
+  return specs.length === 1 && specs[0] === "os";
 }
 
 // Cases (jour+créneau) de CE jour réellement fermables pour cette activité -- Os toujours exclue.
@@ -305,7 +306,7 @@ function buildModaliteTag(activity, key, staffId, { draggable = false } = {}) {
   // préfixe via trameKeyFromCellKey() pour retomber sur le format de vacationSpecKey().
   const [, tagDay, tagCreneauId] = trameKeyFromCellKey(key).split("|");
   const tagWeekKeyPart = key.split("|")[0];
-  const vacSpec = effectiveVacationSpecialiteForWeek(activity.id, tagDay, tagCreneauId, tagWeekKeyPart); // RG-024
+  const vacSpec = effectiveVacationSpecialiteForWeek(activity.id, tagDay, tagCreneauId, tagWeekKeyPart); // RG-024/RG-045 (tableau)
   const locked = isWeekLocked(tagWeekKeyPart); // verrouillage (29/07/2026), voir isWeekLocked().
   // RG-014/RG-020/RG-021 : même logique de contour rouge que buildAssignedChip() côté vue
   // Modalité -- peut désormais arriver aussi bien via le popover que via le glisser-déposer (plus
@@ -329,11 +330,18 @@ function buildModaliteTag(activity, key, staffId, { draggable = false } = {}) {
   const isExclusionViolation = !locked && !isAbsenceViolation && !isTPViolation && !exclusivityConflictActivity &&
     !isSpecialiteViolation && person && isPostingExcludedAsViolation(person, activity.id, tagDay, tagCreneauId);
   const isViolation = isAbsenceViolation || isTPViolation || !!exclusivityConflictActivity || isSpecialiteViolation || isExclusionViolation;
+  // RG-045 : 2 spécialités (vacation mixte) -> classe générique .spec-mixed, couleurs posées en
+  // inline juste en dessous (même patron que chipVisual()/.spec-split pour une personne).
   tag.className = "chip modalite-tag" +
     (activity.urgence ? " urgence-tag" : "") +
-    (vacSpec ? ` spec-${vacSpec}` : "") +
+    (vacSpec.length === 1 ? ` spec-${vacSpec[0]}` : vacSpec.length === 2 ? " spec-mixed" : "") +
     (isViolation ? " chip-absence-violation" : "") +
     (locked ? " chip-week-locked" : "");
+  if (vacSpec.length === 2) {
+    const c1 = SPECIALITES[vacSpec[0]];
+    const c2 = SPECIALITES[vacSpec[1]];
+    tag.style.cssText = `background: linear-gradient(135deg, ${c1.bg} 50%, ${c2.bg} 50%); color:#1f2937;`;
+  }
   if (locked) {
     tag.title = "Semaine verrouillée";
   } else if (isViolation && person) {

@@ -1064,6 +1064,13 @@ tr.group-end td {
 .slot-cell.tint-gyneco { background: #fce7f3; }
 .slot-cell.tint-thorax { background: #fef9c3; }
 .slot-cell.tint-os { background: #ffffff; }
+/* RG-045 (07/12/2026) : vacation MIXTE (2 spécialités propriétaires) -- même spécificité que les
+   5 règles .tint-xxx ci-dessus (pour que :hover/.drag-over gagnent toujours), mais les 2 couleurs
+   sont fournies via variables CSS inline par applyVacationSpecTint() (js/08-render.js) plutôt que
+   codées en dur, puisque la PAIRE change selon la vacation. */
+.slot-cell.tint-mixed {
+  background: linear-gradient(135deg, var(--tint-mixed-c1, #fff) 50%, var(--tint-mixed-c2, #fff) 50%);
+}
 
 /* RG-010 : vacation fermée cette semaine (state.fermetures, hebdomadaire, distinct de la teinte
    spécialité ci-dessus qui reste affichée en dessous). Placé après :hover/.drag-over/.tint-xxx dans
@@ -1284,6 +1291,15 @@ tr.group-end td {
 /* Deux spécialités (internes spécialisés) : dégradé bicolore avec bordure/texte neutres,
    le fond (linear-gradient) est fixé en inline style par chipVisual() en JS. */
 .chip.spec-split {
+  border-color: #64748b;
+  color: #1f2937;
+}
+
+/* RG-045 (07/12/2026) : équivalent de .chip.spec-split, mais pour une VACATION mixte (2 spécialités
+   propriétaires) plutôt qu'une personne à 2 spécialités -- étiquette de modalité (buildModaliteTag/
+   buildTrameModaliteTag), chip Trame Vacation (buildVacationSpecTag) et badge Stats dédié. Même
+   patron : bordure/texte neutres ici, le dégradé réel est posé en inline par chaque appelant. */
+.chip.spec-mixed {
   border-color: #64748b;
   color: #1f2937;
 }

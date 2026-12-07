@@ -425,6 +425,17 @@ function personSatisfiesSpecialite(person, vacSpec, activityId) {
   return competences.includes(vacSpec);
 }
 
+// RG-045 (07/12/2026, demande de Samir : "la personne doit avoir les deux spé ou la compétence qui
+// vont bien") : une vacation MIXTE (2 spécialités propriétaires, voir normalizeVacationSpec()) exige
+// la personne pour CHACUNE des deux -- logique ET, pas OU -- chaque spécialité individuelle restant
+// vérifiée via le même "cheat code" qu'avant (personSatisfiesSpecialite(), vraie spécialité OU
+// compétence correspondante). Pour une vacation à 1 seule spécialité (cas historique), équivalent
+// strict à un simple personSatisfiesSpecialite() -- `vacSpecs` est toujours un tableau non vide ici
+// (les deux appelants vérifient déjà `.length` avant d'appeler cette fonction).
+function personSatisfiesAllSpecialites(person, vacSpecs, activityId) {
+  return vacSpecs.every((spec) => personSatisfiesSpecialite(person, spec, activityId));
+}
+
 // RG-001 (spécialité, tranché le 09/08/2026 : dans le périmètre bêta) : la règle peut exiger que
 // chaque personne PRÉSENTE sur cette vacation ait la spécialité propriétaire de la case parmi les
 // siennes (1 pour un sénior, 1 ou 2 pour un interne) -- pas juste une personne du groupe -- OU une
@@ -444,9 +455,9 @@ function hasSpecialiteMismatch(person, activityId, day, creneauId, weekKeyPart) 
   // validation (voir la boucle RG-001 de validateCompositionRules() plus bas), jamais sur la
   // pastille (même principe que RG-028 en sévérité "Facultative", qui ne touche jamais le contour).
   if (specialiteOverrideForPerson(person, activityId, day, creneauId)) return false;
-  const vacSpec = effectiveVacationSpecialiteForWeek(activityId, day, creneauId, weekKeyPart);
-  if (!vacSpec) return false;
-  return !personSatisfiesSpecialite(person, vacSpec, activityId);
+  const vacSpec = effectiveVacationSpecialiteForWeek(activityId, day, creneauId, weekKeyPart); // RG-045 : tableau normalisé
+  if (!vacSpec.length) return false;
+  return !personSatisfiesAllSpecialites(person, vacSpec, activityId);
 }
 
 // Point d'entrée du moteur générique -- une seule fonction pour toutes les modalités couvertes par
@@ -503,13 +514,13 @@ function validateCompositionRules() {
         // visible mais en recommandation plutôt qu'en violation -- jamais les deux à la fois pour la
         // même personne.
         if (rule.requireSpecialite) {
-          const vacSpec = effectiveVacationSpecialite(activityId, day, creneau.id);
-          if (vacSpec) {
+          const vacSpec = effectiveVacationSpecialite(activityId, day, creneau.id); // RG-045 : tableau normalisé
+          if (vacSpec.length) {
             present.forEach((person) => {
-              if (personSatisfiesSpecialite(person, vacSpec, activityId)) return; // "cheat code" compétence (10/08/2026)
+              if (personSatisfiesAllSpecialites(person, vacSpec, activityId)) return; // "cheat code" compétence (10/08/2026) + RG-045 (ET sur les 2 si mixte)
               const override = specialiteOverrideForPerson(person, activityId, day, creneau.id);
               if (override === "ignore") return;
-              const message = `${label} : ${person.prenom} ${person.nom} n'a pas la spécialité de cette vacation (${SPECIALITES[vacSpec].label}).`;
+              const message = `${label} : ${person.prenom} ${person.nom} n'a pas la spécialité de cette vacation (${vacationSpecLabel(vacSpec)}).`;
               if (override === "downgrade") {
                 recommendations.push({ rg: rule.rg, message });
               } else {

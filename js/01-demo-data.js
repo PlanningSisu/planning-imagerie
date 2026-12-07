@@ -17,6 +17,30 @@ const SPECIALITES = {
 // quel que soit l'ordre de saisie (ex. "Gynéco + Thorax", jamais "Thorax + Gynéco").
 const SPECIALITE_ORDER = ["digestif", "uro", "gyneco", "thorax", "os"];
 
+// RG-045 (07/12/2026, demande de Samir : "une vacation qui maintenant est mixte... je veux que ça
+// apparaisse en couleur avec une barre diagonale, et surtout dans les stats... autant le faire de
+// manière pérenne") : state.vacationSpecialites[key]/state.vacationSpecialitesWeekly[key] acceptent
+// désormais soit une chaîne (comme avant, 1 seule spécialité propriétaire) soit un tableau de 2 clés
+// ("mixte", ex. IRM 1.5T le vendredi = Dig+Uro). normalizeVacationSpec() est le point d'entrée unique
+// qui ramène n'importe quelle valeur brute (chaîne, tableau, absente) à la forme canonique : un
+// tableau de 0, 1 ou 2 clés SPECIALITES valides, triées selon SPECIALITE_ORDER. "Os" n'est jamais
+// mixable (RG-011, une vacation Os n'est de toute façon jamais staffée) -- si elle apparaît avec une
+// autre spécialité dans un tableau, elle est retirée plutôt que de produire une paire absurde.
+function normalizeVacationSpec(raw) {
+  if (!raw) return [];
+  let arr = Array.isArray(raw) ? [...new Set(raw)] : [raw];
+  arr = arr.filter((k) => SPECIALITES[k]);
+  if (arr.length > 1) arr = arr.filter((k) => k !== "os");
+  arr.sort((a, b) => SPECIALITE_ORDER.indexOf(a) - SPECIALITE_ORDER.indexOf(b));
+  return arr.slice(0, 2);
+}
+
+// Libellé affiché pour un tableau de spécialité(s) déjà normalisé -- "Digestif" pour 1 seule,
+// "Digestif + Uro" pour une paire mixte. Jamais appelée sur une valeur brute non normalisée.
+function vacationSpecLabel(specs) {
+  return specs.map((k) => SPECIALITES[k].label).join(" + ");
+}
+
 // Compétences (js/16-gestion-personnel.js, person.competences) : catalogue PLUS LARGE que les 5
 // spécialités officielles ci-dessus -- une compétence peut exister sans être une spécialité
 // assignable à une vacation (ex. "Mammo", 10/08/2026 : aucune case n'a jamais "Mammo" comme
